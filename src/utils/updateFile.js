@@ -103,10 +103,11 @@ export async function sha256Hex(bytes) {
 // (the Unix updater stops at "Nothing to do", so not there).
 export function checkUpdateFile({ kind, bytes, size, current, allowSame = true }) {
   if (!kind) return { ok: false, problem: 'This copy is not updated from a file: it updates by installing its own new package.' };
+  if (!(bytes instanceof Uint8Array)) return { ok: false, problem: 'No file arrived. Pick the file again.' };
   const want = FILE_NAMES[kind];
   if (!size || size < MIN_SIZE) return { ok: false, problem: `This file is too small to be ${want}. It may not have copied completely: copy it again.` };
   if (size > UPDATE_FILE_MAX) return { ok: false, problem: `This file is too big to be ${want}.` };
-  const head = bytes && bytes.length >= 2 ? `${bytes[0]},${bytes[1]}` : '';
+  const head = bytes.length >= 2 ? `${bytes[0]},${bytes[1]}` : '';
   const isExe = head === '77,90';
   const isZip = head === '80,75';
   if (kind === 'exe' && isZip) return { ok: false, problem: `This is a ZIP. This copy was installed with the Windows Setup: pick ${want}.` };
