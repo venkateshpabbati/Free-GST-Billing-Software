@@ -265,6 +265,28 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 // gets the half rounded up and SGST / UTGST the rest (see below).
 export const GST_SPLIT_EXACT = 2;
 
+// v1.10.90 (#317) - how the total is rounded (with the Round-off line on):
+// invoiceOptions.roundOffMode 'nearest' (blank: every invoice made before),
+// 'up' or 'down' to a whole rupee; or roundOffManual, an amount typed on this
+// invoice (+ or -), which wins (a blank box is 0). A typed amount never takes
+// the total below 0. roundOffManual is this invoice's only, never a default.
+export const ROUND_OFF_MODES = [['nearest', 'Nearest rupee'], ['up', 'Always up'], ['down', 'Always down']];
+export const manualRoundOff = (o) => {
+  const v = o?.roundOffManual;
+  if (v === undefined || v === null) return null;
+  const n = Number(String(v).trim() || 0);
+  return Number.isFinite(n) ? r2(n) : null;
+};
+export const roundOffFor = (total, o = {}) => {
+  const t = Number(total) || 0;
+  const manual = manualRoundOff(o);
+  if (manual !== null) return Math.max(manual, -r2(t));
+  if (o?.roundOffMode !== 'up' && o?.roundOffMode !== 'down') return r2(Math.round(t) - t); // as before
+  const paise = Math.round(t * 100); // whole paise, so 100.00 stays 100 when rounding up
+  const whole = (o.roundOffMode === 'up' ? Math.ceil : Math.floor)(paise / 100) * 100;
+  return r2((whole - paise) / 100);
+};
+
 export function computeInvoiceTotals(opts) {
   // v1.10.33 — Destructure defaults only fire on `undefined`, not `null`.
   // Callers that pass `profile: null` (e.g. InvoiceGenerator mounted
@@ -484,9 +506,7 @@ export function computeInvoiceTotals(opts) {
     : Math.min(preInvDiscTotal, r2(invDiscValue));
 
   const totalBeforeRound = preInvDiscTotal - invoiceDiscountAmount;
-  const roundOff = invoiceOptions.showRoundOff
-    ? r2(Math.round(totalBeforeRound) - totalBeforeRound)
-    : 0;
+  const roundOff = invoiceOptions.showRoundOff ? roundOffFor(totalBeforeRound, invoiceOptions) : 0; // v1.10.90 (#317)
   const total = r2(totalBeforeRound + roundOff);
 
   // Under RCM, portal-facing tax breakdown still shows on the PDF
@@ -597,6 +617,7 @@ export const INVOICE_TYPES = {
     title: 'QUOTATION',
     showGST: true,
     description: 'Priced offer for work or supply — not a tax document. Convert it to a tax invoice when accepted',
+    partyLabel: 'Quotation for', noCopies: true, // v1.10.90 (#308)
   },
   // v1.10.85 (#135, #112, #115) - the customer's confirmed order. Not a sale:
   // never in totals, reports or GST returns, never moves stock. It is sent in
@@ -608,6 +629,7 @@ export const INVOICE_TYPES = {
     title: 'SALES ORDER',
     showGST: true,
     description: "The customer's confirmed order - not a tax document. Send it in parts with delivery challans, and invoice it when the goods go",
+    partyLabel: 'Customer', noCopies: true, // v1.10.90 (#308)
   },
   'proforma': {
     label: 'Proforma / Estimate',
@@ -615,6 +637,7 @@ export const INVOICE_TYPES = {
     title: 'PROFORMA INVOICE',
     showGST: true,
     description: 'Quotation or estimate — not a legal tax document',
+    partyLabel: 'Prepared for', noCopies: true, // v1.10.90 (#308)
   },
   'bill-of-supply': {
     label: 'Bill of Supply (No GST)',
@@ -643,8 +666,18 @@ export const INVOICE_TYPES = {
     title: 'DELIVERY CHALLAN',
     showGST: false,
     description: 'For goods transport, job work, or supply on approval — not a tax document',
+    // v1.10.90 (#308) - not a bill, so not "Bill to". It keeps its copies:
+    // Rule 55 wants a challan in triplicate (consignee, transporter, consigner).
+    partyLabel: 'To',
   },
 };
+
+// v1.10.90 (#308) - a quotation, proforma or sales order is not a bill: it
+// prints no Original / Duplicate / Triplicate copies or copy label, and calls
+// its client "Quotation for", "Prepared for"... instead of "Bill to" ('' for
+// bills, which keep their own label).
+export const printsCopies = (invoiceType) => !INVOICE_TYPES[invoiceType]?.noCopies;
+export const partyLabelFor = (invoiceType) => INVOICE_TYPES[invoiceType]?.partyLabel || '';
 
 // v1.10.73 - optional order / dispatch / reference details on an invoice,
 // the boxes a Tally-style invoice carries. One list drives the editor and
@@ -667,6 +700,24 @@ export const ORDER_DETAIL_FIELDS = [
   { key: 'paymentTerms', label: 'Mode / Terms of payment', placeholder: 'e.g. 30 days, NEFT' },
   { key: 'deliveryTerms', label: 'Terms of delivery', wide: true },
 ];
+// v1.10.90 (#321) - an export invoice's shipping bill, ports, Incoterms and
+// packing. New Invoice shows them for a client abroad (or once one is filled);
+// they print with the order details, and the shipping bill number, date and
+// port code go into GSTR-1 Table 6A (utils/gstr1Json.js shippingBillFields).
+export const INCOTERMS = ['EXW', 'FCA', 'FAS', 'FOB', 'CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP'];
+export const EXPORT_DETAIL_FIELDS = [
+  { key: 'shippingBillNo', label: 'Shipping bill no.', placeholder: 'e.g. 1234567' },
+  { key: 'shippingBillDate', label: 'Shipping bill date', type: 'date' },
+  { key: 'portCode', label: 'Port code', placeholder: 'e.g. INNSA1' },
+  { key: 'portOfLoading', label: 'Port of loading', placeholder: 'e.g. Nhava Sheva' },
+  { key: 'portOfDischarge', label: 'Port of discharge', placeholder: 'e.g. Jebel Ali' },
+  { key: 'countryOfOrigin', label: 'Country of origin', placeholder: 'e.g. India' },
+  { key: 'finalDestination', label: 'Final destination', placeholder: 'e.g. United Arab Emirates' },
+  { key: 'incoterms', label: 'Incoterms', placeholder: 'e.g. FOB' },
+  { key: 'packages', label: 'No. of packages', placeholder: 'e.g. 12 cartons' },
+  { key: 'netWeight', label: 'Net weight', placeholder: 'e.g. 480 kg' },
+  { key: 'grossWeight', label: 'Gross weight', placeholder: 'e.g. 520 kg' },
+];
 // Whether a Customize option is on. Most are on unless switched off; a few are
 // off unless chosen; the Tally-style extras are on by default only in that
 // design. The Customize panel and the printed invoice both use this, so a tick
@@ -674,7 +725,7 @@ export const ORDER_DETAIL_FIELDS = [
 // click always flips what you see - it used to take two clicks for options
 // that had never been saved).
 // v1.10.86 - (#189, #192) showMRP: the MRP column, off unless chosen.
-export const OPTIONS_OFF_BY_DEFAULT = ['showRoundOff', 'showAccountLabel', 'showCess', 'reverseCharge', 'showSystemGeneratedNote', 'showMRP', 'showTime', 'showTotalInclGst']; // v1.10.87 (#230) showTime; v1.10.88 (#253) showTotalInclGst
+export const OPTIONS_OFF_BY_DEFAULT = ['showRoundOff', 'showAccountLabel', 'showCess', 'reverseCharge', 'showSystemGeneratedNote', 'showMRP', 'showTime', 'showTotalInclGst', 'chargesBelowTaxes']; // v1.10.87 (#230) showTime; v1.10.88 (#253) showTotalInclGst; v1.10.90 (#314) chargesBelowTaxes
 export const OPTIONS_ON_FOR_TALLY = ['showHsnSummary', 'showTaxInWords', 'showDeclaration', 'showCustomerSeal'];
 export const invoiceOptionOn = (options, key, style = options?.pdfStyle) => {
   const v = options?.[key];
@@ -691,22 +742,35 @@ export const signatureBlockOn = (options, hasImage) => invoiceOptionOn(options, 
 export const DEFAULT_DECLARATION = 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.';
 
 // dd-Mon-yy for printing (31-Aug-26), the way Tally prints dates.
+// v1.10.90 (speed) - one formatter: toLocaleDateString with options makes a
+// new one on every call (the invoice search formats every order date it reads).
+const SHORT_DATE = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: '2-digit' });
 export const formatShortDate = (iso) => {
   if (!iso) return '';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return String(iso);
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).replace(/ /g, '-');
+  return SHORT_DATE.format(d).replace(/ /g, '-');
 };
 // The filled-in order details, ready to print as label / value pairs.
 // v1.10.84 (#126) - plus the fields the user named (details.customFields:
 // [{ label, value }]), e.g. an optician's R SPH / L SPH or a patient name.
-export const filledOrderDetails = (details = {}) => [
-  ...ORDER_DETAIL_FIELDS
+// v1.10.90 - now Your fields' snapshot first (ownPrintedFields below).
+// v1.10.90 (#321) - then the export details (exportField: true) and the
+// business's IEC when `iec` is given (the caller passes it on an export only).
+// v1.10.90 (speed) - the list made once, not for every invoice the search reads.
+const ALL_DETAIL_FIELDS = [...ORDER_DETAIL_FIELDS, ...EXPORT_DETAIL_FIELDS.map((f) => ({ ...f, exportField: true }))];
+export const filledOrderDetails = (details = {}, { iec = '' } = {}) => [
+  ...ALL_DETAIL_FIELDS
     .filter((f) => String(details[f.key] || '').trim())
     .map((f) => ({ ...f, value: f.type === 'date' ? formatShortDate(details[f.key]) : String(details[f.key]).trim() })),
-  ...customFieldsOf(details)
-    .filter((f) => f.label && f.value)
+  ...(String(iec || '').trim() ? [{ key: 'iec', label: 'IEC', value: String(iec).trim(), exportField: true }] : []),
+  ...ownPrintedFields(details)
     .map((f, i) => ({ key: `custom${i}`, label: f.label, value: f.value, custom: true })),
+  // v1.10.90 (#265) - the agent / executive, when set (utils/agents.js); custom
+  // so every design prints it. The commission % is never printed.
+  ...(String(details?.agentName || '').trim()
+    ? [{ key: 'agent', label: 'Agent', value: [details.agentName, details.agentPhone].map((v) => String(v || '').trim()).filter(Boolean).join(', '), custom: true }]
+    : []),
 ];
 // v1.10.84 (#172) - the Invoices search also finds a bill by its order /
 // dispatch / reference details (marketplace order ID, AWB in Dispatch Doc No,
@@ -715,12 +779,27 @@ export const billMatchesSearch = (bill, query) => {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
   const c = bill?.data?.client || {};
-  return [bill?.clientName, bill?.invoiceNumber, c.phone, c.gstin,
-    ...filledOrderDetails(bill?.data?.details || {}).map((f) => f.value)]
-    .some((v) => String(v || '').toLowerCase().includes(q));
+  const has = (v) => String(v || '').toLowerCase().includes(q);
+  // v1.10.90 (speed) - the plain fields first: the order details are worked out only when they miss.
+  return [bill?.clientName, bill?.invoiceNumber, c.phone, c.gstin].some(has)
+    || (bill?.data?.items || []).some((it) => has(it?.serialNo) // v1.10.90 (#319) - a serial no. / IMEI sold on it
+      || (Array.isArray(it?.printFields) && it.printFields.some((p) => has(p?.value)))) // v1.10.90 - Your fields on its lines
+    || printFieldsOf(c).some((f) => has(f.value)) // v1.10.90 - the client's Your fields printed on it
+    || filledOrderDetails(bill?.data?.details || {}).some((f) => has(f.value)); // v1.10.90 - with Your fields (details.printFields)
 };
 export const customFieldsOf = (details = {}) => (Array.isArray(details?.customFields) ? details.customFields : [])
   .map((f) => ({ label: String(f?.label || '').trim(), value: String(f?.value || '').trim() }));
+// v1.10.90 - Your fields (utils/customFields.js): what an invoice prints is the
+// snapshot taken when it was saved (details.printFields), then any of its old
+// fields (details.customFields) not named like one of them.
+export const printFieldsOf = (record) => (Array.isArray(record?.printFields) ? record.printFields : [])
+  .map((f) => ({ label: String(f?.label || '').trim(), value: String(f?.value || '').trim() }))
+  .filter((f) => f.label && f.value);
+export const ownPrintedFields = (details = {}) => {
+  const snap = printFieldsOf(details);
+  const names = new Set(snap.map((f) => f.label.toLowerCase()));
+  return [...snap, ...customFieldsOf(details).filter((f) => f.label && f.value && !names.has(f.label.toLowerCase()))];
+};
 
 // v1.10.70 - where a PDF page is allowed to end.
 //
@@ -849,6 +928,22 @@ export const lineFactor = (it) => (Number(it?.unitFactor) > 0 ? Number(it.unitFa
 // A line without a factor gives its quantity exactly as before (no rounding).
 export const baseQty = (it) => (lineFactor(it) === 1 ? (Number(it?.quantity) || 0)
   : Math.round((Number(it?.quantity) || 0) * lineFactor(it) * 1000) / 1000);
+// v1.10.90 (#276, #277) - free units on a line ("10 + 1" schemes), kept as
+// freeQty. They have no value and no GST (the totals never read freeQty), but
+// they move stock: stock counts billed + free units, in the base unit.
+export const freeQtyOf = (it) => finiteNonNeg(it?.freeQty);
+export const stockQty = (it) => (freeQtyOf(it)
+  ? baseQty({ ...it, quantity: Math.round(((Number(it?.quantity) || 0) + freeQtyOf(it)) * 1000) / 1000 })
+  : baseQty(it));
+// v1.10.90 (#319) - a sales line's serial numbers / IMEI (serialNo, as typed:
+// comma or new line between them) as printed under the item: "A1, A2".
+export const serialText = (it) => String(it?.serialNo ?? '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean).join(', ');
+// v1.10.90 - Your fields on a line, as saved with it (printFields, see
+// utils/lineFields.js), printed under the item: "Size: M · Colour: Red".
+// An invoice saved without them prints nothing new.
+export const lineFieldsText = (it) => (Array.isArray(it?.printFields) ? it.printFields : [])
+  .map((p) => [String(p?.label ?? '').trim(), String(p?.value ?? '').trim()])
+  .filter(([, v]) => v).map(([l, v]) => (l ? `${l}: ${v}` : v)).join(' · ');
 // The alternate-unit fields a copied line keeps (none for a plain line). The
 // base unit is never blank: GSTR-1 reads its UQC.
 export const altLineFields = (it) => (lineFactor(it) !== 1
@@ -861,7 +956,7 @@ export const altLineFields = (it) => (lineFactor(it) !== 1
 // bill's stockApplied record, so all of them follow and undo it exactly.
 // [[productId, quantity in the base unit]] a line moves.
 export const lineStockParts = (it) => {
-  const q = baseQty(it); // #148 - in the product's base unit
+  const q = stockQty(it); // #148 - in the product's base unit; v1.10.90 (#276) free units too
   if (!it?.productId || !q) return [];
   const kit = Array.isArray(it.kitItems) ? it.kitItems.filter((k) => k?.productId && Number(k.qty) > 0) : [];
   return kit.length ? kit.map((k) => [k.productId, Math.round(q * Number(k.qty) * 1000) / 1000]) : [[it.productId, q]];
@@ -1369,7 +1464,7 @@ export const generateEWayBillJSON = (profile, client, details, items, totals, in
       productName: item.name || '',
       productDesc: item.name || '',
       hsnCode: Number(item.hsn) || 0,
-      quantity: item.quantity || 0,
+      quantity: (Number(item.quantity) || 0) + freeQtyOf(item), // v1.10.90 (#276) - free units travel too
       qtyUnit: getUnitUQC(item.unit) === 'NA' ? 'OTH' : getUnitUQC(item.unit), // NA is not an e-way bill unit
       taxableAmount: Math.round(taxable * 100) / 100,
       cgstRate: isInterstate ? 0 : taxRate / 2,
@@ -1453,8 +1548,9 @@ export const getUpcomingFilings = (today = new Date()) => {
   };
   // From LAST month: its returns fall due this month (GSTR-3B for September
   // is due 20 October) and are the most urgent ones. Starting at this month
-  // left them out of the list entirely.
-  for (let i = -1; i < 3; i++) {
+  // left them out of the list entirely. And from the month BEFORE it in May:
+  // the January-March TCS and TDS returns are due on 15 and 31 May.
+  for (let i = -2; i < 3; i++) {
     const nextMonth = new Date(t.getFullYear(), t.getMonth() + i, 1);
     const m = nextMonth.getMonth();
     const y = nextMonth.getFullYear();
@@ -1817,7 +1913,7 @@ export const findSameBusiness = (list, p, loaded = null) => {
 // its name. And anything we cannot attribute at all is SHOWN, never hidden —
 // if in doubt the user sees their invoice.
 const normaliseGstin = (v) => String(v || '').trim().toUpperCase();
-const normaliseName = (v) => String(v || '').trim().toLowerCase();
+const normaliseName = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' '); // v1.10.90 - spaces as businessKeyOf
 
 // v1.10.65 (#58 item 3) — expenses, purchase bills and recurring templates
 // have no `data.profile` block: invoices snapshot the seller onto themselves,
@@ -1852,6 +1948,30 @@ export const isUnassignedToBusiness = (record) => {
  * Returns TRUE when it cannot be determined, so an un-attributable record is
  * always visible rather than silently lost.
  */
+const wasCalled = (list, value, norm) => Array.isArray(list) && list.some((x) => norm(x) === value);
+
+// v1.10.91 (#328) - reported: "business name change karne ke bad sara data
+// delete ho ja raha hai". Records keep the details they were made under (an
+// issued invoice prints the old name), so a business saved under a corrected
+// name or GSTIN remembers the old ones and belongsToProfile still counts those
+// records as its own. A correction keeps the name or the GSTIN (no GSTIN on
+// either side counts as the same); both new is another business typed over
+// this one, which gets nothing. The server drops a former detail that another
+// saved business uses now.
+export const withFormerDetails = (next, prev) => {
+  const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  if (!next || !prev || !businessKeyOf(prev) || !businessKeyOf(next) || businessKeyOf(prev) === businessKeyOf(next)
+    || !(same(next.businessName, prev.businessName) || same(next.gstin, prev.gstin))) return next;
+  const add = (list, old, now) => {
+    const all = [...(Array.isArray(list) ? list : []), old].map((x) => String(x || '').trim()).filter((x) => x && !same(x, now));
+    return [...new Map(all.map((x) => [x.toLowerCase(), x])).values()].slice(-20);
+  };
+  const formerNames = add(prev.formerNames, prev.businessName, next.businessName);
+  const formerGstins = add(prev.formerGstins, prev.gstin, next.gstin).map(normaliseGstin);
+  const { formerNames: _n, formerGstins: _g, ...rest } = next;
+  return { ...rest, ...(formerNames.length ? { formerNames } : {}), ...(formerGstins.length ? { formerGstins } : {}) };
+};
+
 export const belongsToProfile = (record, profile) => {
   if (!profile) return true;                     // no active business — show everything
   const seller = getRecordSeller(record);
@@ -1859,11 +1979,25 @@ export const belongsToProfile = (record, profile) => {
   const activeName = normaliseName(profile.businessName);
 
   // Prefer GSTIN: unique per taxpayer, and unaffected by renames.
-  if (seller.gstin && activeGstin) return seller.gstin === activeGstin;
-  // Fall back to the business name when either side has no GSTIN.
-  if (seller.name && activeName) return seller.name === activeName;
+  // v1.10.91 (#328) - or one it was saved under before (a corrected GSTIN).
+  if (seller.gstin && activeGstin) return seller.gstin === activeGstin || wasCalled(profile.formerGstins, seller.gstin, normaliseGstin);
+  // Fall back to the business name when either side has no GSTIN - or a
+  // name it had before: renaming hid every older record (#328).
+  if (seller.name && activeName) return seller.name === activeName || wasCalled(profile.formerNames, seller.name, normaliseName);
   // Not attributable — show it.
   return true;
+};
+
+// v1.10.91 (#328) - true only when the record names a GSTIN or name this
+// business had BEFORE. Unlike belongsToProfile it never says yes to a record
+// it cannot compare: the server uses it to pick a business's closed books and
+// a recurring template's business, where a wrong yes loosens a lock.
+export const wasFormerly = (record, company) => {
+  if (!company) return false;
+  const seller = getRecordSeller(record);
+  if (seller.gstin && wasCalled(company.formerGstins, seller.gstin, normaliseGstin)) return true;
+  if (seller.gstin && normaliseGstin(company.gstin)) return false; // GSTINs decide, as in belongsToProfile
+  return !!seller.name && wasCalled(company.formerNames, seller.name, normaliseName);
 };
 
 export const getFinancialYearStart = (date = new Date()) => (
@@ -1941,6 +2075,16 @@ export const BUILTIN_UNITS = [
   { label: 'Bag',     uqc: 'BAG', kind: 'goods' },
   { label: 'Roll',    uqc: 'ROL', kind: 'goods' },
   { label: 'Bottle',  uqc: 'BTL', kind: 'goods' },
+  // v1.10.90 (#318) - more units. Cubic feet has no GST code of its own (OTH).
+  { label: 'CFT',     uqc: 'OTH', kind: 'goods' },
+  { label: 'Cu.m',    uqc: 'CBM', kind: 'goods' },
+  { label: 'Sq.yd',   uqc: 'SQY', kind: 'goods' },
+  { label: 'Quintal', uqc: 'QTL', kind: 'goods' },
+  { label: 'Pkt',     uqc: 'PAC', kind: 'goods' },
+  { label: 'Carton',  uqc: 'CTN', kind: 'goods' },
+  { label: 'Bundle',  uqc: 'BDL', kind: 'goods' },
+  { label: 'Gross',   uqc: 'GRS', kind: 'goods' },
+  { label: 'Km',      uqc: 'KME', kind: 'both'  },
   // v1.10.84 (#143) - a service with no quantity: the line's amount is its
   // rate (quantity is held at 1 and printed as "-"), and GSTR-1 reports UQC
   // NA with quantity 0, as the portal expects.
@@ -2011,7 +2155,8 @@ export const removeCustomUnit = (label) => {
   try { localStorage.setItem(CUSTOM_UNITS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
 };
 
-export const getAllUnits = () => [...BUILTIN_UNITS, ...getCustomUnits()];
+// v1.10.90 - a custom unit that is now built in (CFT added by hand before) is listed once.
+export const getAllUnits = () => [...BUILTIN_UNITS, ...getCustomUnits().filter(u => !BUILTIN_UNITS.some(b => b.label.toLowerCase() === u.label.toLowerCase()))];
 
 export const getUnitUQC = (label) => {
   const u = getAllUnits().find(x => x.label === label);
@@ -2187,6 +2332,8 @@ export const MENU_ITEMS = [
   // the page itself and the window title still say Dashboard).
   { id: 'dashboard', label: 'Dashboard', module: 'dashboard', core: true, section: 'main', help: 'Your invoices, sales, dues and shortcuts at a glance.' },
   { id: 'new', label: 'New invoice', module: 'invoicing', core: true, section: 'main', help: 'Tax invoices, quotations, credit notes and challans.' },
+  // v1.10.90 (#288 counter) - on for the retail shop and restaurant business types (utils/counter.js).
+  { id: 'counter', label: 'Counter', module: 'counter', defaultOn: false, section: 'main', help: 'A full-screen counter for walk-in sales: scan or type items, take cash, UPI or card, print the receipt and start the next bill.' },
   { id: 'clients', label: 'Clients', module: 'clients', core: true, section: 'main', help: 'The people and businesses you bill.' },
   // v1.10.86 - listed in the order of the default menu groups
   // (utils/menuGroups.js): Sales, Stock & buying, Money & reports.
@@ -2198,8 +2345,12 @@ export const MENU_ITEMS = [
   // switch (the Features list has one switch per module), so it shows when
   // Purchases is on.
   { id: 'suppliers', label: 'Suppliers', module: 'purchases', section: 'main', help: 'Your saved suppliers, their bills and what you owe them. Shown when Purchases is on.' },
+  // v1.10.90 (#297) - off until wanted (utils/jobWork.js).
+  { id: 'jobwork', label: 'Job work', module: 'jobWork', defaultOn: false, section: 'main', help: 'Material sent to a vendor for processing and what came back, with a ledger for each vendor; material clients give you for job work.' },
   // v1.10.88 - in Money & reports now (utils/menuGroups.js), before Cash & bank.
   { id: 'expenses', label: 'Expenses', module: 'expenses', section: 'main', help: 'Rent, salaries and other running costs.' },
+  // v1.10.90 (#298) - off until wanted (utils/staffSalary.js).
+  { id: 'staff', label: 'Staff & salary', module: 'staff', defaultOn: false, section: 'main', help: 'Your staff, their attendance each month, salary advances and the salary sheet. Salary paid goes into Expenses.' },
   { id: 'cashbook', label: 'Cash & bank', module: 'cashBook', section: 'main', help: 'Cash in hand and bank accounts: cash in and out, money moved to and from the bank, and the ledger of each account.' },
   { id: 'reports', label: 'Reports', module: 'reports', section: 'main', help: 'Sales, profit and loss, dues and stock reports.' },
   { id: 'filing', label: 'GST returns', module: 'gstReturns', section: 'main', indiaOnly: true, help: 'GSTR-1 and GSTR-3B files, with a filing guide.' },
@@ -2222,7 +2373,7 @@ export const FEATURE_GROUPS = [
     label: 'Menu',
     // One switch per module: Suppliers uses the Purchases one.
     modules: MENU_ITEMS.filter((m, i, all) => m.module && all.findIndex(x => x.module === m.module) === i).map(m => ({
-      id: m.module, label: m.label, help: m.help, core: !!m.core, indiaOnly: !!m.indiaOnly, defaultOn: true,
+      id: m.module, label: m.label, help: m.help, core: !!m.core, indiaOnly: !!m.indiaOnly, defaultOn: m.defaultOn !== false,
     })),
   },
   {
@@ -2244,11 +2395,17 @@ export const FEATURE_GROUPS = [
       { id: 'salesOrders', label: 'Sales orders', help: "Take the customer's order (or turn a quotation into one), send it in parts with delivery challans and invoice it. A Sales orders tab on the Dashboard shows Open, Partly dispatched, Dispatched or Invoiced.", defaultOn: false },
       // v1.10.88 (#239) - for online sellers; off until wanted (utils/returns.js).
       { id: 'returnsRto', label: 'Online orders: returns and RTO', help: 'For Amazon, Flipkart, Meesho and courier orders: scan a returned parcel, mark it RTO or Customer return with the quantity and condition of each item, track claims for damaged or lost items, and see the Returns tab on the Dashboard with the loss.', defaultOn: false },
+      // v1.10.90 (#312) - under a product on an invoice: a "Past prices" link.
+      { id: 'pastPrices', label: 'Past sale prices', help: 'Under a product on an invoice: a Past prices link with its last 5 sale prices (date, client, quantity, rate), this client\'s first.', defaultOn: true },
       { id: 'upiQr', label: 'UPI QR code', help: 'Print a UPI QR code so customers can pay by scanning.', defaultOn: true, indiaOnly: true },
       // v1.10.85 (#147) - counter shops: a new invoice starts with the customer "Cash Sale".
       { id: 'cashSaleDefault', label: 'Start with "Cash Sale"', help: 'New invoices start with the customer "Cash Sale", for walk-in counter sales. Type or pick a name to bill someone else.', defaultOn: false },
       // v1.10.84 (#140) - glass, mirror, flex, tile shops; off until wanted.
       { id: 'sizeBilling', label: 'Size billing (Sq.ft)', help: 'For glass, mirror, flex and tile shops: an item line can be "Sq.ft" - type Length x Width in inches and the pieces, pick 3 or 6 inch rounding, and the square feet and amount are worked out. An "Rft" line (polish, channel) takes the square feet or the edges of the glass lines. The invoice prints Size and SQFT columns.', defaultOn: false },
+      // v1.10.90 (#276, #277) - "10 + 1" schemes; off until wanted (freeQty on a line).
+      { id: 'freeQty', label: 'Free quantity (schemes)', help: 'A Free box next to Qty on invoices and purchase bills, for schemes like 10 + 1. Free units have no value and no GST, but they leave or enter stock. The invoice prints a Free column only when a line has free units.', defaultOn: false },
+      // v1.10.90 (#265) - off until wanted (utils/agents.js).
+      { id: 'agents', label: 'Agents and commission', help: 'An agent or sales executive (name, phone and commission %) on a client and on their invoices. The invoice prints the agent when set, and Reports shows Sales by agent with the commission.', defaultOn: false },
       // v1.10.85 - off until wanted; the level names are set below the switch.
       { id: 'priceLevels', label: 'Price levels', help: 'Up to 3 price lists (for example Retail, Wholesale, Dealer). A product can have a price for each level and a client can be given a level; their invoices then take that price.', defaultOn: false },
     ],
@@ -2712,8 +2869,17 @@ export const CURRENCY_NAMES = {
 
 // v1.10.79 (#94) - where the editor keeps an invoice's PDF in Saved Invoices:
 // <client>/<month>/<TYPE>_<number>.pdf (see saveToInvoicesFolder).
+// v1.10.90 (PR #295 by @00Abid) - a PDF's name: <TYPE>_<number>.pdf, slashes as
+// dashes, without the type a second time when the number already starts with
+// it (INV/26-27/001 -> INV-26-27-001.pdf, not INV_INV-26-27-001.pdf).
+export const pdfFileName = (prefix, number) => {
+  const no = String(number ?? '').replace(/\//g, '-');
+  const p = String(prefix || 'INV');
+  const has = ['-', '_'].some((sep) => no.toUpperCase().startsWith(`${p.toUpperCase()}${sep}`));
+  return `${has ? '' : `${p}_`}${no}.pdf`;
+};
 export const savedPdfNameFor = (bill) => ({
-  fileName: `${INVOICE_TYPES[bill?.invoiceType || bill?.data?.invoiceType || 'tax-invoice']?.prefix || 'INV'}_${String(bill?.invoiceNumber || bill?.id || '').replace(/\//g, '-')}.pdf`,
+  fileName: pdfFileName(INVOICE_TYPES[bill?.invoiceType || bill?.data?.invoiceType || 'tax-invoice']?.prefix || 'INV', bill?.invoiceNumber || bill?.id || ''),
   clientName: bill?.data?.client?.name || 'General',
 });
 
@@ -2847,7 +3013,7 @@ export const prefixClashWarning = (prefix) => {
 };
 export const ownPrefixProblem = (prefix, { shared, seriesMap, businessKey, customPrefixes } = {}) => {
   const p = String(prefix || '').trim().toUpperCase();
-  if (!p) return 'A business with its own numbering needs its own prefix, such as its initials.';
+  if (!p) return 'A business with its own numbering needs its own prefix, such as its initials: type it in "Prefix for this business".';
   const keptFromBefore = NEW_TYPE_PREFIXES.includes(p) && savedOwnPrefix(seriesMap, businessKey) === p;
   if (DOC_TYPE_PREFIXES.includes(p) && !keptFromBefore) return `${p} is used for every business by default. Choose another prefix.`;
   if (p === String(shared?.brandPrefix || '').trim().toUpperCase()) return `${p} is the shared numbering's prefix. Choose another.`;
@@ -2874,10 +3040,13 @@ export const parseLocalDate = (value) => {
 // What the client still has to pay to settle a bill: the total less any TDS
 // the client deducts (they pay "Net Receivable" and deposit the TDS with the
 // government). Without this an invoice with TDS could never become Paid.
+// v1.10.90 (#303) - and less the GST TDS / TCS recorded on its receipts
+// (bill.gstCredits, utils/gstTdsCredit.js), kept apart from income-tax TDS.
 export const amountDue = (bill) => {
   const total = Number(bill?.totalAmount) || 0;
   const tds = Number(bill?.data?.totals?.tdsAmount) || 0;
-  return Math.round((total - Math.min(Math.max(0, tds), total)) * 100) / 100;
+  const gstCredit = (bill?.gstCredits || []).reduce((s, c) => s + (Number(c?.amount) || 0), 0);
+  return Math.round((total - Math.min(Math.max(0, tds) + Math.max(0, gstCredit), total)) * 100) / 100;
 };
 // Status a bill's payments put it in (cancelled is never decided here).
 export const paymentStatusFor = (bill, paid) => {

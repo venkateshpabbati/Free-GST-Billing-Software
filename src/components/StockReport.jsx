@@ -1,12 +1,12 @@
 // v1.10.77 (#85) - closing stock and its value at the end of any month.
 // Calculation lives in utils/products.js (unit-tested); this file only shows
-// and exports it. Products and stock are shared by all your businesses, so
-// this report reads every invoice and purchase, not just the open company's.
-import { useEffect, useState } from 'react';
+// and exports it. Each business keeps its own products and stock, so only the
+// open business's invoices, purchases and other moves count (businessMoves).
+import { useEffect, useMemo, useState } from 'react';
 import { Package, Trash2 } from 'lucide-react';
-import { getAllBills, getAllProducts, getAllPurchases, getAllProductions, getAllDebitNotes, getAllStockAdjustments, deleteStockAdjustment } from '../store';
+import { getAllBills, getAllProducts, getAllPurchases, getAllProductions, getAllDebitNotes, getAllStockAdjustments, deleteStockAdjustment, getProfile } from '../store';
 import { localToday } from '../utils';
-import { closingStock, stockValueOf } from '../utils/products';
+import { closingStock, stockValueOf, businessMoves } from '../utils/products';
 import { toast } from './Toast';
 import TableExport from './TableExport';
 import HelpButton from './HelpButton';
@@ -37,29 +37,29 @@ export default function StockReport({ businessName }) {
     // with the feature off: entries saved earlier still moved stock).
     // v1.10.85 (#168) - and purchase returns (debit notes).
     // v1.10.85 - and stock adjustments (damaged, found, ...).
-    Promise.all([getAllProducts(), getAllBills(), getAllPurchases(), getAllProductions().catch(() => []), getAllDebitNotes().catch(() => []), getAllStockAdjustments().catch(() => [])])
-      .then(([products, bills, purchases, productions, debitNotes, adjustments]) => setData({
+    Promise.all([getAllProducts(), getAllBills(), getAllPurchases(), getAllProductions().catch(() => []), getAllDebitNotes().catch(() => []), getAllStockAdjustments().catch(() => []), getProfile().catch(() => null)])
+      .then(([products, bills, purchases, productions, debitNotes, adjustments, profile]) => setData({
         products: products || [],
-        bills: bills || [],
-        purchases: purchases || [],
-        productions: productions || [],
-        debitNotes: debitNotes || [],
-        adjustments: adjustments || [],
+        ...businessMoves({ bills, purchases, productions, debitNotes, adjustments }, profile),
       }))
       .catch(() => toast('Failed to load stock', 'error'));
   }, [reload]);
 
+  // v1.10.90 (speed) - worked out when the books or the month change, not on
+  // every letter typed in the item filter.
+  const asOf = monthEnd(month);
+  const batchOn = batchesOn();
+  const qty = useMemo(() => (data ? closingStock(data.products, data.bills, data.purchases, asOf, data.productions, data.debitNotes, data.adjustments) : null), [data, asOf]);
+  const moves = useMemo(() => (data && batchOn ? batchMoves({ ...data, asOf }) : null), [data, asOf, batchOn]);
+
   if (!data) return <div className="glass-panel" style={{ padding: '1.25rem' }}>Loading stock…</div>;
 
-  const asOf = monthEnd(month);
-  const qty = closingStock(data.products, data.bills, data.purchases, asOf, data.productions, data.debitNotes, data.adjustments);
   const rows = data.products
     .filter((p) => qty.has(p.id) && productMatches(p, filter)) // services have no stock (#121)
     .map((p) => ({ p, q: qty.get(p.id) ?? 0, ...stockValueOf(p, qty.get(p.id)) }))
     .sort((a, b) => String(a.p.name || '').localeCompare(String(b.p.name || '')));
   const total = rows.reduce((s, r) => s + (r.q > 0 ? r.value : 0), 0);
   // The batches of each product as on that day; they add up to its closing qty.
-  const moves = batchesOn() ? batchMoves({ ...data, asOf }) : null;
   const batchesOfRow = (r) => (moves && tracksBatches(r.p) ? productBatches(r.p, moves, r.q) : []);
   const batchLabel = (b) => (b.unbatched ? b.batch : `Batch ${b.batch}${b.expiry ? ` (Exp ${expiryText(b.expiry)})` : ''}`);
   const asOfLabel = new Date(`${asOf}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });

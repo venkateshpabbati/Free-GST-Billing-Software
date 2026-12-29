@@ -1,30 +1,42 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
-import { Maximize2, ArrowLeft, Plus, Trash2, Download, UserPlus, Pencil, Settings, ChevronUp, ChevronDown, GripVertical, MessageCircle, Check, Loader, Truck, Printer, Eye, EyeOff, QrCode } from 'lucide-react';
-import { jsPDF } from 'jspdf';
-import html2canvas from '../utils/invoiceCanvas';
+import { Maximize2, ArrowLeft, Plus, Trash2, Download, UserPlus, Pencil, Settings, ChevronUp, ChevronDown, GripVertical, MessageCircle, Check, Loader, Truck, Printer, Eye, EyeOff, QrCode, X } from 'lucide-react';
 import { saveBill, saveProduct, deleteBill, applyStockChanges, getNextInvoiceNumber, typedNumberInSeries, raiseInvoiceCounter, getTermsTemplates, getDefaultTermsId, setDefaultTermsId, getLastTermsPreset, setLastTermsPreset, saveTermsTemplate, getAllClients, saveClient, getProfile, getAllProducts, getInvoiceDisplayOptions, saveInvoiceDisplayOptions, patchInvoiceDefaults, getAllProfiles, getRegionMode, saveRecurring, getAllRecurring, getAllBills, getEnabledModules, getBusinessType, activePriceLevels, saveReceipt, deleteReceipt, reserveReceiptNo, getAllReceipts } from '../store';
-import { trackedStock, clientPaperPrefs, clientPaperOptions, INVOICE_TYPES, isModuleEnabled, businessKeyOf, GST_DOC_NUMBER, COUNTRIES, deliveryChargeLine, stockEffect, appliedStock, stockDelta, generateEWayBillJSON, formatCurrency, getCountryConfig, getStatesForCountry, getAllUnits, addCustomUnit, removeCustomUnit, getCountriesForRegion, TDS_SECTIONS, TCS_SECTIONS, REMOVED_TCS_SECTIONS, TDS_SECTIONS_2025, TCS_SECTIONS_2025, tdsSectionsFor, tcsSectionsFor, movedSection, sectionOptionLabel, TERMS_PRESETS, getActiveAccounts, getDefaultAccount, getAccountById, getDefaultUnitForMode, filterUnitsByMode, PAPER_SIZES, getPaperSize, computeInvoiceTotals, GST_SPLIT_EXACT, clientYearToDate, htmlHasText, ORDER_DETAIL_FIELDS, customFieldsOf, invoiceOptionOn, DEFAULT_DECLARATION, decodeGstin, safePageBoundaries, localToday, toLocalIsoDate, parseLocalDate, paymentStatusFor, getStateCode, SALES_INVOICE_TYPES, spreadBillDiscount, amountDue, withReceivedNow, receivedNowPayment } from '../utils';
+import { trackedStock, clientPaperPrefs, clientPaperOptions, INVOICE_TYPES, isModuleEnabled, businessKeyOf, GST_DOC_NUMBER, COUNTRIES, deliveryChargeLine, stockEffect, appliedStock, stockDelta, generateEWayBillJSON, formatCurrency, getCountryConfig, getStatesForCountry, getAllUnits, addCustomUnit, removeCustomUnit, getCountriesForRegion, TDS_SECTIONS, TCS_SECTIONS, REMOVED_TCS_SECTIONS, TDS_SECTIONS_2025, TCS_SECTIONS_2025, tdsSectionsFor, tcsSectionsFor, movedSection, sectionOptionLabel, TERMS_PRESETS, getActiveAccounts, getDefaultAccount, getAccountById, getDefaultUnitForMode, filterUnitsByMode, PAPER_SIZES, getPaperSize, computeInvoiceTotals, GST_SPLIT_EXACT, clientYearToDate, htmlHasText, ORDER_DETAIL_FIELDS, invoiceOptionOn, DEFAULT_DECLARATION, decodeGstin, safePageBoundaries, localToday, toLocalIsoDate, parseLocalDate, paymentStatusFor, getStateCode, SALES_INVOICE_TYPES, spreadBillDiscount, amountDue, withReceivedNow, receivedNowPayment, printsCopies, ROUND_OFF_MODES, manualRoundOff, pdfFileName, isPurchaseOfGoodsTds, belongsToProfile } from '../utils';
 import { receiptForPayment, withNextReceiptNo } from '../utils/bankMatch';
 import { PAID_MODES, lastPaidMode, rememberPaidMode } from './askPaidMode';
+import { restAfter } from '../utils/splitPayment';
+import { agentFieldsOf } from '../utils/agents';
 import { getPrintSettings, savePrintSettings } from '../utils/printSettings';
 import { BUSINESS_SETTINGS_EVENT } from '../utils/businessSwitch';
 import { liveBusiness } from '../utils/bizKeys';
 import { ITEM_TEXT_KEYS } from '../utils/itemText';
 import { fitItemTable, pdfScalePlan, singleTableLines } from '../utils/invoiceFit';
 import { sendPdfOnWhatsApp, invoiceShareMessage } from '../utils/share';
+import { keepPdfCopy, savePdfCopy, pdfCopiesChoice } from './PdfCopies';
 import { confirmAction, promptAction } from './ConfirmModal';
 // v1.10.88 (#229) - Batch and expiry (Settings -> Features); nothing shows while it is off.
 import { useBatchDocs, batchesOn } from './useBatchStock';
 import { BatchSelect } from './BatchFields';
-import { batchMoves, productBatches, pickBatch, lineWithBatch, tracksBatches, isExpired, expiryText, batchShortfalls, splitByBatch } from '../utils/batches';
-import { kitLineFields, isKit, kitAvailable } from '../utils/manufacturing';
+import { batchMoves, productBatches, lineWithBatch, tracksBatches, isExpired, expiryText, batchShortfalls, splitByBatch } from '../utils/batches';
+import { isKit, kitAvailable } from '../utils/manufacturing';
 import { tcsRateFor, tcsNoPanApplies, noPanTcsRate } from '../utils/tdsRules';
 import { useCostCentres } from './useCostCentres';
 import { CostCentreSelect } from './CostCentrePicker';
 import { centreFields } from '../utils/costCentres';
 import { isExportOrSez, lutCoversDate, normaliseLutArn, fyOf } from '../utils/lut';
 import { PURPOSE_CODE_OPTIONS } from '../utils/purposeCodes';
+import { currentStaff } from '../utils/appLock';
+import { can, NO_EDIT } from '../utils/staffAccess';
 import { baseCurrencyOf, currencyForClient, isForeignClient, currencyCountryMismatch } from '../utils/fx';
+import ExportDetailsFields from './ExportDetailsFields'; // v1.10.90 (#321)
+// v1.10.90 (#311) - IMEI / serial stock: suggestions and warnings on a line's Serial / IMEI box.
+import { useSerialStock } from './useSerialStock';
+import { serialChoicesFor, serialWarning, serialCountsOn, withSerialPicked, serialsForQty, returnSerialChoices, returnSerialWarning } from '../utils/serialStock';
+// v1.10.90 - Your fields on invoice lines (size, colour, ...): boxes under each line, printed under the item.
+import { LineFieldInputs } from './LineFields';
+import { useFieldDefs } from './useFieldDefs';
+import { fieldsFor } from '../utils/customFields';
+import { withLineFields, linesProblem } from '../utils/lineFields';
 import { costOfGoodsSold } from '../utils/products';
 import InvoiceCurrency from './InvoiceCurrency';
 import PrintPreviewModal from './PrintPreviewModal';
@@ -50,8 +62,14 @@ import { phoneDigits, findClientByPhone, newPhoneClient } from '../utils/phoneCl
 import { changeSize, itemWithUnit, sizeSqft, sizeHasDims, SIZE_STEPS, withRftLines, rftSources, perimeterRft } from '../utils/glass';
 import { orderSummary, salesOrderOf, SO_STATUS_LABELS } from '../utils/salesOrders';
 // v1.10.85 - price levels and the credit-limit warning.
-import { priceForLevel, lineDiscountFromProduct } from '../utils/priceLevels';
+import { lineDiscountFromProduct } from '../utils/priceLevels';
+import { buildProductLine } from '../utils/productLine'; // v1.10.90 (#288 counter)
+import { printReceiptHtml } from '../utils/thermalPrint'; // v1.10.90 (#288 counter)
 import { findSavedClient, paidTowards, clientKey, clientTotalDue, openingDue } from '../utils/clientLedger';
+// v1.10.90 - Your fields (Settings -> Your fields): the invoice details' own boxes.
+import { InvoiceFields } from './CustomFieldInputs';
+import { firstProblem, printSnapshot } from '../utils/customFields';
+import { invoiceValues, invoiceFieldsPatch, oldRowsLeft } from '../utils/customFieldValues';
 import { DEFAULT_OPTIONS, sampleLines, sampleBuyer } from '../utils/invoiceSample';
 import { startTermsOf } from '../utils/termsDefaults';
 import { START_KEY, lastInvoiceType, rememberInvoiceType, startTypeFor, startDueDate, startTaxRate, startPaidMode, startOptionsPatch, htmlLineCount, htmlFirstWords, displayOptionsOf } from '../utils/invoiceStart';
@@ -60,9 +78,11 @@ import { RETURN_CONDITIONS, RETURN_CONDITION_TIP } from '../utils/returns';
 import CreditLimitWarning from './CreditLimitWarning';
 import ClientDues from './ClientDues';
 import SaveLineProduct from './SaveLineProduct';
-import { lastBilledRate, lineStock, hsnSuggestions } from '../utils/lineHints';
+import { lastBilledRate, lineStock, hsnSuggestions, salePriceHistory, recentPrices } from '../utils/lineHints';
 import { useInvoiceCards, InvoiceCard, useLineDrag } from './InvoiceCards';
 import { placeAt } from '../utils/invoiceCards';
+import { withPdfText } from '../utils/pdfText';
+import { loadPicture, placeOnLetterhead } from '../utils/letterheadPage';
 
 // Load draft from sessionStorage
 function loadDraft() {
@@ -114,7 +134,8 @@ const SIGNATORY_KEYS = ['showSignature', 'showSignatoryText'];
 // the server), so these are taken out whenever options are saved as, or read
 // from, the defaults - as paymentAccountSnapshot already is.
 // v1.10.83 - tdsRecorded (TDS recorded with a payment) is per-invoice too.
-const LUT_OPTION_KEYS = ['isLUT', 'lutArn', 'lutFy', 'lutManual', 'tdsRecorded'];
+// v1.10.90 (#317) - roundOffManual (a round-off typed on the invoice) too.
+const LUT_OPTION_KEYS = ['isLUT', 'lutArn', 'lutFy', 'lutManual', 'tdsRecorded', 'roundOffManual'];
 // v1.10.83 - order-detail boxes that only goods use (hidden on a services invoice).
 const stripLutOptions = (o) => { LUT_OPTION_KEYS.forEach((k) => { delete o[k]; }); return o; };
 const lutOptionsOf = (o) => Object.fromEntries(LUT_OPTION_KEYS.filter((k) => k in (o || {})).map((k) => [k, o[k]]));
@@ -308,48 +329,8 @@ function SuggestingInput({ item, suggestions, onFieldChange, onSelectProduct, on
   );
 }
 
-// #126 - fields the user names (an optician's R SPH / L SPH, a patient name),
-// printed with the order details when filled. The names are kept for the next
-// invoice, so they are typed once.
-const CUSTOM_LABELS_KEY = 'fgsb_customFieldLabels';
-const savedCustomLabels = () => {
-  try {
-    const v = JSON.parse(localStorage.getItem(CUSTOM_LABELS_KEY) || '[]');
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : [];
-  } catch { return []; }
-};
-function CustomFields({ details, setDetails }) {
-  const rows = Array.isArray(details.customFields)
-    ? details.customFields
-    : savedCustomLabels().map((label) => ({ label, value: '' }));
-  const save = (next) => {
-    setDetails({ ...details, customFields: next });
-    try { localStorage.setItem(CUSTOM_LABELS_KEY, JSON.stringify(next.map((f) => String(f.label || '').trim()).filter(Boolean))); } catch { /* sandboxed */ }
-  };
-  const edit = (i, key, value) => save(rows.map((f, j) => (j === i ? { ...f, [key]: value } : f)));
-  return (
-    <div style={{ marginTop: '0.6rem' }}>
-      <div className="form-label" style={{ fontSize: '0.78rem' }}>
-        Your own fields <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(printed with these details when filled; the names stay for your next invoice)</span>
-      </div>
-      {rows.map((f, i) => (
-        <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-          <input className="form-input" style={{ flex: 1 }} placeholder="Field name, e.g. R SPH" value={f.label}
-            onChange={(e) => edit(i, 'label', e.target.value)} />
-          <input className="form-input" style={{ flex: 1.4 }} placeholder="Value" value={f.value}
-            onChange={(e) => edit(i, 'value', e.target.value)} />
-          <button type="button" className="icon-btn" title="Remove this field" onClick={() => save(rows.filter((_, j) => j !== i))}>
-            <Trash2 size={14} />
-          </button>
-        </div>
-      ))}
-      <button title="Add another field of your own to these details" type="button" className="btn btn-secondary" style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem' }}
-        onClick={() => save([...rows, { label: '', value: '' }])}>
-        <Plus size={14} /> Add a field
-      </button>
-    </div>
-  );
-}
+// #126 - the fields the user named on each invoice are Your fields since
+// v1.10.90 (components/CustomFieldInputs.jsx, InvoiceFields).
 
 // #140 - a Sq.ft line: Length x Width in inches, pieces, round-up step; the
 // square feet are the line's quantity. "Type amount" bills a fixed amount.
@@ -451,8 +432,8 @@ const LineItem = memo(function LineItem({
   onFieldChange, onSelectProduct, onSetProductSearch,
   onAddCustomUnit, onRemoveCustomUnit, onRemove, clampNonNeg,
   isLastRow, onAddRow, isOnlyRow, onSizeChange, sizeLines, onRftChange, notInProducts, onSaveAsProduct,
-  lineAmount, lineTax, batchRows, batchAll, onBatchPick, batchWarn, rateNote, showCondition, lastBilled, stockInfo,
-  lineNo, grip, onMoveBy, dragMark, anyDiscount,
+  lineAmount, lineTax, batchRows, batchAll, onBatchPick, batchWarn, rateNote, showCondition, lastBilled, pastPrices, stockInfo,
+  lineNo, grip, onMoveBy, dragMark, anyDiscount, freeOn, serialOn, serialChoices, serialWarn, lineFields, serialFromInvoice,
 }) {
   const [discountOpen, setDiscountOpen] = useState(false);
   const discountRef = useRef(null);
@@ -548,6 +529,29 @@ const LineItem = memo(function LineItem({
           </div>
         )}
       </div>
+        {/* v1.10.90 (#312) - the last 5 sale prices of this product, this client's first. */}
+        {pastPrices?.length > 0 && suggestions.length === 0 && (
+          <details className="line-item-past-prices" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2, position: 'relative' }}>
+            <summary style={{ cursor: 'pointer' }} title="The last prices this product was sold at, this client's first">Past prices</summary>
+            <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 20, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 6, boxShadow: '0 4px 14px rgba(0,0,0,0.15)', padding: '0.35rem 0.5rem', whiteSpace: 'nowrap' }}>
+              <table style={{ borderCollapse: 'collapse', fontSize: '0.72rem' }} aria-label="Past sale prices">
+                <tbody>
+                  {pastPrices.map((p) => (
+                    <tr key={`${p.invoiceNumber}-${p.rate}-${p.qty}`} style={{ fontWeight: p.theirs ? 600 : undefined }} title={`Invoice ${p.invoiceNumber}`}>
+                      <td style={{ padding: '1px 6px 1px 0' }}>{shortDay(p.date)}</td>
+                      <td style={{ padding: '1px 6px', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.client}</td>
+                      <td style={{ padding: '1px 6px', textAlign: 'right' }}>{p.qty} x</td>
+                      <td style={{ padding: '1px 6px', textAlign: 'right' }}>{formatCurrency(p.rate, currency || 'INR')}</td>
+                      <td style={{ padding: '1px 0 1px 6px' }}>
+                        {Number(item.rate) !== p.rate && <button type="button" className="link-btn" title="Put this rate on the line" style={LINK_STYLE} onClick={() => onFieldChange(item.id, 'rate', p.rate)}>Use</button>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
       {invoiceOptions.showHSN && (
         <div className="line-item-field" style={{ flex: 1, position: 'relative' }}>
           <label className="form-label">{invoiceMode === 'services' ? 'SAC' : 'HSN/SAC'}</label>
@@ -602,6 +606,17 @@ const LineItem = memo(function LineItem({
           </small>
         )}
       </div>
+      )}
+      {/* v1.10.90 (#276, #277) - free units of a scheme (10 + 1): no value, no GST, but they leave stock. */}
+      {(freeOn || Number(item.freeQty) > 0) && !item.size && !item.rft && item.unit !== 'NA' && (
+        <div className="line-item-field" style={{ flex: 0.6 }}>
+          <label className="form-label">Free</label>
+          <input type="number" min="0" step="any" className="form-input line-item-free" value={item.freeQty ?? ''} placeholder="0"
+            aria-label={`Free quantity of ${item.name || 'this line'}`}
+            title="Free units with this line (10 + 1). They have no value and no GST, but they leave stock."
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => onFieldChange(item.id, 'freeQty', e.target.value === '' ? '' : clampNonNeg(e.target.value))} />
+        </div>
       )}
       {/* v1.10.83 - a services invoice that does not print the unit has no unit column. */}
       {(invoiceMode !== 'services' || invoiceOptionOn(invoiceOptions, 'showItemUnit')) && <div className="line-item-field" style={{ flex: 0.9 }}>
@@ -773,6 +788,8 @@ const LineItem = memo(function LineItem({
           total and the delete button lined up at the right of every row (the
           delete button used to wrap onto a line of its own). */}
       <div className={`line-item-foot${item.description || item._descOpen ? ' line-item-foot-desc' : ''}`}>
+      {/* v1.10.90 - Your fields on invoice lines: a row of small boxes, only when there are any. */}
+      <LineFieldInputs defs={lineFields} item={item} onFieldChange={onFieldChange} />
       {/* v1.10.22 — inline expandable description per row. Reported: "add
           option so user can directly enter product description into
           invoice directly". Hidden by default; expands on click. Persists
@@ -795,6 +812,44 @@ const LineItem = memo(function LineItem({
           </button>
         )}
       </div>
+      {/* v1.10.90 (#319) - serial numbers / IMEI, printed under the item; Reports finds them. */}
+      {/* v1.10.90 (#311) - also shown when the product has serials in stock: they are offered under the box. */}
+      {(serialOn || item.serialNo || item._serialOpen || serialChoices?.length > 0) && (
+        <div className={`line-item-description-row line-item-serial-row${item.serialNo || item._serialOpen ? ' line-item-serial-open' : ''}`}>
+          {item.serialNo || item._serialOpen ? (
+            <textarea className="form-input" rows={1} maxLength={2000}
+              placeholder="Serial no. / IMEI (one or more, comma or new line)"
+              aria-label={`Serial numbers of ${item.name || 'this line'}`}
+              value={item.serialNo || ''}
+              onChange={(e) => onFieldChange(item.id, 'serialNo', e.target.value)}
+              style={{ fontSize: '0.82rem', resize: 'vertical', minHeight: 34 }} />
+          ) : (
+            <button type="button" className="btn btn-secondary"
+              onClick={() => onFieldChange(item.id, '_serialOpen', true)}
+              style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem', color: 'var(--text-muted)' }}
+              title="Add the serial number or IMEI of what you sell. It prints under this line.">
+              + Serial / IMEI{serialChoices?.length > 0 ? ` (${serialChoices.length} ${serialFromInvoice ? 'on the invoice' : 'in stock'})` : ''}
+            </button>
+          )}
+          {/* v1.10.90 (#311) - in-stock serials of this product; typing narrows them, a click adds one. */}
+          {(item.serialNo || item._serialOpen) && serialChoices?.length > 0 && (
+            <div className="line-item-serial-choices" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', alignItems: 'center', marginTop: '0.25rem', fontSize: '0.72rem' }}>
+              <span className="text-muted">{serialFromInvoice ? 'On the invoice:' : 'In stock:'}</span>
+              {serialChoices.slice(0, 8).map((s) => (
+                <button key={s} type="button" className="btn btn-secondary" style={{ fontSize: '0.72rem', padding: '0.1rem 0.4rem' }}
+                  title="Add this serial no. / IMEI to the line" onClick={() => onFieldChange(item.id, 'serialNo', withSerialPicked(item.serialNo, s))}>
+                  {s}
+                </button>
+              ))}
+              {serialChoices.length > 8 && <span className="text-muted">and {serialChoices.length - 8} more: type a few digits to find one</span>}
+            </div>
+          )}
+          {serialWarn && (
+            <small className="line-item-serial-warn" role="status" title="Check the serial no. / IMEI. You can still save."
+              style={{ display: 'block', marginTop: '0.2rem', fontSize: '0.7rem', color: 'var(--warn-text, #b45309)' }}>⚠ {serialWarn}</small>
+          )}
+        </div>
+      )}
       {invoiceOptions.showDiscount && !discountShown && (
         <button type="button" className="btn btn-secondary" data-testid="line-add-discount"
           onClick={() => { setDiscountOpen(true); setTimeout(() => discountRef.current?.focus(), 0); }}
@@ -828,6 +883,8 @@ const LineItem = memo(function LineItem({
 // #140 - size billing (Settings -> Features) and the rounding step last used,
 // so a glass shop picks 3 or 6 inches once.
 const sizeBillingOn = () => isModuleEnabled('sizeBilling', getEnabledModules());
+// v1.10.90 (#276, #277) - the Free box next to Qty (Settings -> Features -> Free quantity).
+const freeQtyOn = () => isModuleEnabled('freeQty', getEnabledModules());
 const SIZE_STEP_KEY = 'fgsb_sizeStep';
 const lastSizeStep = () => {
   try { return Number(localStorage.getItem(SIZE_STEP_KEY)) || 0; } catch { return 0; }
@@ -1029,6 +1086,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   // paired with a `credit-transferred-out` entry on each source bill.
   const [allBillsForCredit, setAllBillsForCredit] = useState([]);
   const [creditToApply, setCreditToApply] = useState(0);
+  const [creditSaved, setCreditSaved] = useState([]); // v1.10.90 (#304) - the entries the save put on it, for its print
   // v1.10.85 (#185) - money received while making the invoice (a cash sale):
   // saved as one payment on the bill, with its receipt, as the Dashboard's
   // Record Payment does. receivedPay keeps that payment's id (and when it was
@@ -1039,6 +1097,11 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   const openedPaidMode = useRef(receivedNow.mode);
   const receivedPay = useRef(null);
   const receivedReceipt = useRef('');
+  // v1.10.90 (#284) - "Received now" split two ways (e.g. part cash, part
+  // UPI): the second part is its own payment and receipt, kept like the first.
+  const [splitNow, setSplitNow] = useState(() => ({ amount: '', mode: 'upi', shown: false }));
+  const splitPay = useRef(null);
+  const splitReceipt = useRef('');
   const [units, setUnits] = useState(getAllUnits());
   const [taxInclusive, setTaxInclusive] = useState(draft?.taxInclusive || false);
 
@@ -1163,8 +1226,20 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   // v1.10.77 (#86) - a cancelled document, or one already converted into an
   // invoice, opens read-only: nothing is saved (no auto-save, Save explains
   // why); Download and Print still work. Duplicate it to make a new one.
-  const [readOnlyDoc] = useState(() => !!editingBill && !editingBill._isDuplicate && !editingBill._convertToType
-    && (editingBill.status === 'cancelled' || !!editingBill.convertedTo));
+  // v1.10.90 (#288) - a saved invoice opened by a staff login without "Edit or
+  // cancel saved invoices" opens read-only the same way.
+  const [readOnlyByLogin] = useState(() => !!editingBill && !editingBill._isDuplicate && !editingBill._convertToType
+    && !can(currentStaff(), 'editBills'));
+  const [readOnlyDoc] = useState(() => readOnlyByLogin || (!!editingBill && !editingBill._isDuplicate && !editingBill._convertToType
+    && (editingBill.status === 'cancelled' || !!editingBill.convertedTo)));
+  // v1.10.90 - Your fields on invoice lines that apply to this company and
+  // document type (none on a services invoice).
+  const fieldDefs = useFieldDefs();
+  const lineServices = (invoiceOptions.invoiceMode || 'goods') === 'services';
+  const lineDefs = useMemo(() => (lineServices ? [] : fieldsFor(fieldDefs, 'line', { businessKey: businessKeyOf(profile), docType: invoiceType })),
+    [fieldDefs, lineServices, profile, invoiceType]);
+  // v1.10.90 - Your fields: the ones for the invoice details of this company and type.
+  const invoiceDefs = fieldsFor(fieldDefs, 'invoice', { businessKey: businessKeyOf(profile), docType: invoiceType });
   // v1.10.83 (#111) - the IRN the portal gave this invoice. A duplicate or a
   // conversion is a new document and starts without one.
   const [einvoice, setEinvoice] = useState(() => (editingBill && !editingBill._isDuplicate ? editingBill.einvoice || null : null));
@@ -1200,7 +1275,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   const stockStart = useRef(editingBill && (!editingBill._isDuplicate || editingBill._convertToType) ? appliedStock(editingBill) : {});
   const conversionMarked = useRef(false);
   // v1.10.76 (#83) - has this invoice been downloaded or printed? Then a plain
-  // Save refreshes its PDF in Saved Invoices too.
+  // Save refreshes its PDF in Saved Invoices too (v1.10.90: when Invoice PDFs
+  // keeps copies, components/PdfCopies.jsx).
   const hasOutput = useRef(!!editingBill && !editingBill._isDuplicate && !editingBill._convertToType && (Number(editingBill.printedCount) || 0) > 0);
   const hasInitialized = useRef(false); // prevent auto-save during initial load
   // Whether we've already atomically reserved a counter number for this form.
@@ -1487,6 +1563,10 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   // reason, so the user is told which field is missing rather than just
   // being refused.
   const validateForSave = useCallback(() => {
+    // v1.10.90 - a required line field left empty (new documents, duplicates
+    // and conversions; a saved invoice is not held back by a field made later).
+    const lineProblem = !editingBill || editingBill._isDuplicate ? linesProblem(lineDefs, items) : '';
+    if (lineProblem) return lineProblem;
     if (editingBill) return null; // an existing bill is already a real record
     if (!client?.name?.trim()) {
       return 'Add a client name before saving.';
@@ -1498,7 +1578,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       return 'Add at least one item with a quantity and rate before saving.';
     }
     return null;
-  }, [client?.name, items, editingBill]);
+  }, [client?.name, items, editingBill, lineDefs]);
 
   // v1.10.86 - what keeps a new invoice from being saved: its card is opened
   // (it may be closed) and the box focused. The client name first, then the
@@ -1579,7 +1659,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     }, 2000);
 
     return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
-  }, [invoiceType, client, details, items, customTerms, customNotes, internalNote, extraSections, invoiceOptions, isMeaningfulInvoice, receivedNow]);
+  }, [invoiceType, client, details, items, customTerms, customNotes, internalNote, extraSections, invoiceOptions, isMeaningfulInvoice, receivedNow, splitNow]);
 
   // Save-before-leave guard. P2 #32 rewrites this from the dangerous
   // browser `confirm()` (OK = save, Cancel = stay — users conditioned to
@@ -1743,7 +1823,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
           // v1.10.88 - nor the signature default (Print & PDF): a bill that never
           // stored these printed the signatory block and no note.
           // v1.10.89 - nor the item text: a bill made before it existed keeps its look.
-          mergedOpts = { ...DEFAULT_OPTIONS, ...persisted, showRoundOff: false, invoiceDiscountBeforeGst: false, showSignature: true, showSystemGeneratedNote: false, signatureWithNote: true, ...NO_ITEM_TEXT, ...d.invoiceOptions };
+          // v1.10.90 (#317) - nor the round-off mode: one saved before it rounded to the nearest rupee.
+          mergedOpts = { ...DEFAULT_OPTIONS, ...persisted, showRoundOff: false, roundOffMode: 'nearest', invoiceDiscountBeforeGst: false, showSignature: true, showSystemGeneratedNote: false, signatureWithNote: true, ...NO_ITEM_TEXT, ...d.invoiceOptions };
         } catch { mergedOpts = { ...DEFAULT_OPTIONS, showRoundOff: false, ...d.invoiceOptions }; }
         // Backfilling only happens if the bill genuinely has no snapshot.
         // Check d.invoiceOptions directly (not mergedOpts) to sidestep any
@@ -2037,15 +2118,18 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   // This client's sales so far this financial year, for the ₹50L threshold of
   // 194Q / 206C(1H). Not stored in invoiceOptions (it changes with every
   // invoice); fed to the calculation only.
+  // v1.10.90 - this business's bills only: a client of the same name at
+  // another business does not count towards this one's threshold.
+  const ownBills = useMemo(() => allBillsForCredit.filter((b) => belongsToProfile(b, profile)), [allBillsForCredit, profile]);
   const clientYtd = useMemo(
-    () => clientYearToDate(allBillsForCredit, client?.name, details?.invoiceDate, editingBill?.id),
-    [allBillsForCredit, client?.name, details?.invoiceDate, editingBill?.id],
+    () => clientYearToDate(ownBills, client?.name, details?.invoiceDate, editingBill?.id),
+    [ownBills, client?.name, details?.invoiceDate, editingBill?.id],
   );
   const totals = useMemo(() => computeInvoiceTotals({
     items, profile, client, details, showGST, taxInclusive,
     // v1.10.83 - TDS recorded with a payment belongs to that issued invoice only.
     invoiceOptions: { ...invoiceOptions, gstSplit, tcsCumulativeThisYear: clientYtd, tdsCumulativeThisYear: clientYtd, tdsRecorded: isIssuedInvoice ? invoiceOptions.tdsRecorded : undefined },
-  }), [gstSplit, isIssuedInvoice, invoiceOptions.tdsRecorded, clientYtd, invoiceOptions.tcsSection, invoiceOptions.tdsSection, items, client.state, client?.country, client?.gstin, client?.isSEZ, profile?.state, profile?.country, profile?.gstin, showGST, taxInclusive, invoiceOptions.showRoundOff, invoiceOptions.showTDS, invoiceOptions.tdsRate, invoiceOptions.tdsCumulativeThisYear, invoiceOptions.showTCS, invoiceOptions.tcsRate, invoiceOptions.tcsCumulativeThisYear, invoiceOptions.reverseCharge, invoiceOptions.invoiceDiscountValue, invoiceOptions.invoiceDiscountType, invoiceOptions.invoiceDiscountBeforeGst, invoiceOptions.isLUT, details?.placeOfSupply]);
+  }), [gstSplit, isIssuedInvoice, invoiceOptions.tdsRecorded, clientYtd, invoiceOptions.tcsSection, invoiceOptions.tdsSection, items, client.state, client?.country, client?.gstin, client?.isSEZ, profile?.state, profile?.country, profile?.gstin, showGST, taxInclusive, invoiceOptions.showRoundOff, invoiceOptions.roundOffMode, invoiceOptions.roundOffManual, invoiceOptions.showTDS, invoiceOptions.tdsRate, invoiceOptions.tdsCumulativeThisYear, invoiceOptions.showTCS, invoiceOptions.tcsRate, invoiceOptions.tcsCumulativeThisYear, invoiceOptions.reverseCharge, invoiceOptions.invoiceDiscountValue, invoiceOptions.invoiceDiscountType, invoiceOptions.invoiceDiscountBeforeGst, invoiceOptions.isLUT, details?.placeOfSupply]);
   // v1.10.85 (#190) - the lines as they are saved and printed: each with its
   // part of a whole-bill discount taken before GST (none after GST).
   const { invoiceDiscountBeforeGst: discBeforeGst, invoiceDiscountValue: discValue, invoiceDiscountType: discType } = invoiceOptions;
@@ -2054,7 +2138,10 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   const paidWhenOpened = editingBill && !editingBill._isDuplicate ? (editingBill.payments || []) : [];
   const paidSoFar = Math.round(paidWhenOpened.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) * 100) / 100;
   const canReceiveNow = SALES_INVOICE_TYPES.includes(invoiceType) && !readOnlyDoc && paidWhenOpened.length === 0;
-  const printedPayments = canReceiveNow ? [receivedNow] : paidWhenOpened; // v1.10.89 (#271) - "Paid by" on a thermal receipt
+  // v1.10.90 (#304) - client credit / credit notes being used print on it too ("Credit note CN-12 applied").
+  const creditShown = useMemo(() => (!editingBill && creditToApply > 0.005 && client.name && SALES_INVOICE_TYPES.includes(invoiceType)
+    ? planCreditApplication(client.name, allBillsForCredit, creditToApply, '', profile)?.targetEntries || [] : []), [editingBill, creditToApply, client.name, allBillsForCredit, invoiceType, profile]);
+  const printedPayments = canReceiveNow ? [receivedNow, ...(splitNow.shown ? [splitNow] : []), ...(creditShown.length ? creditShown : creditSaved)] : paidWhenOpened; // v1.10.89 (#271) - "Paid by" on a thermal receipt; v1.10.90 (#284) - and the QR's amount
   const receivableNow = Math.max(0, Math.round((amountDue({ totalAmount: totals.total, data: { totals } }) - (editingBill ? 0 : creditToApply)) * 100) / 100);
   // v1.10.85 (#189, #147) - profit on this bill: value before GST less what the
   // goods cost (each product's Purchase price, see costOfGoodsSold). Sales in
@@ -2074,8 +2161,9 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   }, [invoiceType, invoiceOptions.currency, baseCurrency, items, products, totals.taxableAmount]);
   const billItems = useMemo(
     // (review) only while GST is charged, as in computeInvoiceTotals.
-    () => spreadBillDiscount(items, { invoiceDiscountBeforeGst: !!discBeforeGst && showGST, invoiceDiscountValue: discValue, invoiceDiscountType: discType }, !showGST || taxInclusive),
-    [items, discBeforeGst, discValue, discType, showGST, taxInclusive],
+    // v1.10.90 - with each line's Your fields cleaned and its print snapshot (lineFields.js).
+    () => withLineFields(spreadBillDiscount(items, { invoiceDiscountBeforeGst: !!discBeforeGst && showGST, invoiceDiscountValue: discValue, invoiceDiscountType: discType }, !showGST || taxInclusive), lineDefs),
+    [items, discBeforeGst, discValue, discType, showGST, taxInclusive, lineDefs],
   );
 
   // v1.10.83 - exports and SEZ supplies under a LUT (Settings › Company).
@@ -2114,8 +2202,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     const otherBills = editingBill
       ? allBillsForCredit.filter(b => b.id !== editingBill.id)
       : allBillsForCredit;
-    return getClientCredit(client.name, otherBills);
-  }, [client?.name, allBillsForCredit, editingBill]);
+    return getClientCredit(client.name, otherBills, profile);
+  }, [client?.name, allBillsForCredit, editingBill, profile]);
 
   // Auto-apply once per client change when the setting is on. Uses a
   // ref-tracked "last seen client" so subsequent item edits (which move
@@ -2192,6 +2280,18 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     }
     return out;
   }, [lastBilledKey, allBillsForCredit, client?.name, readOnlyDoc, invoiceOptions.currency, baseCurrency, taxInclusive, editingSaved, editingBill, profile]);
+  // v1.10.90 (#312) - the past sale prices of the picked products: one pass
+  // over the bills already loaded when a product or unit changes (not per
+  // keystroke), then this client's first. Off-switch: Settings, Features.
+  const pastPricesOn = isModuleEnabled('pastPrices', getEnabledModules());
+  const priceHistory = useMemo(() => (pastPricesOn && !readOnlyDoc ? salePriceHistory({ bills: allBillsForCredit, keys: lastBilledKey.split('\n').filter(Boolean),
+    currency: invoiceOptions.currency || baseCurrency, taxInclusive, excludeId: editingSaved ? editingBill.id : null, profile }) : null),
+  [pastPricesOn, readOnlyDoc, allBillsForCredit, lastBilledKey, invoiceOptions.currency, baseCurrency, taxInclusive, editingSaved, editingBill, profile]);
+  const pastPricesMap = useMemo(() => {
+    const out = {};
+    for (const [key, sales] of priceHistory || []) if (sales.length) out[key] = recentPrices(sales, client.name);
+    return out;
+  }, [priceHistory, client.name]);
   // ...and the stock left: what the saved invoice being edited took out is put back.
   const appliedOnOpen = useMemo(() => (editingSaved ? appliedStock(editingBill) : null), [editingSaved, editingBill]);
 
@@ -2206,6 +2306,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       if (field === 'name' && lineFactor(item) !== 1) return { ...lineInUnit(item, null, item.unit), name: value };
       // v1.10.87 (review) - a discount typed by hand is the user's (no product mark).
       if (field === 'discount' || field === 'discountType') return { ...item, [field]: value, discountFromProduct: undefined };
+      // v1.10.90 (#311) - a part return keeps only as many serials as go back (the others are offered under the box).
+      if (field === 'quantity' && invoiceType === 'credit-note' && item.serialNo) return { ...item, quantity: value, serialNo: serialsForQty(item.serialNo, value) };
       if (field !== 'unit') return { ...item, [field]: value };
       const p = item.productId && products.find((x) => x.id === item.productId);
       // The client's level price, when the product has one for that level.
@@ -2216,30 +2318,13 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     if (field === 'name') {
       setProductSearch({ itemId: id, query: value });
     }
-  }, [products, clientLevel]);
+  }, [products, clientLevel, invoiceType]);
 
   // The line a product makes. v1.10.85 (#137) - shared by picking it from the
   // suggestions and by scanning its barcode, so both fill the same fields.
-  const productLine = (item, product) => ({
-    // #148 - lineInUnit with no product drops a box factor left from before.
-    ...itemWithUnit(lineInUnit(item, null, item.unit), product.unit || item.unit || 'Nos', { sizeOn: sizeBillingOn(), step: lastSizeStep() }),
-    name: product.name,
-    hsn: product.hsn || '',
-    // v1.10.29 — Prefer sellingPrice for sales invoices (falls back to
-    // legacy `rate` for pre-v1.10.29 products).
-    rate: priceForLevel(product, clientLevel), // v1.10.85 - or the client's level price
-    taxPercent: product.taxPercent ?? defaultTaxRate,
-    // v1.10.84 - nil-rated / exempt / non-GST, for GSTR-1 Table 8.
-    gstTreatment: product.gstTreatment || '',
-    productId: product.id,
-    ...kitLineFields(product), // v1.10.88 (#244) - a kit's items leave stock, not the kit
-    isCharge: false, // a product picked on the delivery line makes it a product line
-    // v1.10.86 - (#189, #192) the product's MRP comes along (editable on the line).
-    mrp: Number(product.mrp) > 0 ? Number(product.mrp) : '',
-    // v1.10.87 (#219) - the product's default discount, if the line has none typed yet.
-    ...lineDiscountFromProduct(item, product),
-    // v1.10.88 (#229) - the batch that expires first (FEFO); its MRP if it has one.
-    ...(batchRows ? (tracksBatches(product) ? lineWithBatch({}, pickBatch(batchRows.get(product.id))) : { batch: undefined, expiry: undefined }) : {}),
+  // v1.10.90 (#288 counter) - the fields are filled in utils/productLine.js (the counter uses it too).
+  const productLine = (item, product) => buildProductLine(item, product, {
+    level: clientLevel, defaultTaxRate, batchRows, lineDefs, products, sizeOn: sizeBillingOn(), step: lastSizeStep(),
   });
   // v1.10.87 (#219) - a default discount must be seen: the Discount column comes on.
   const showDiscountFor = (product) => {
@@ -2249,7 +2334,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     setItems(prev => prev.map(item => item.id === itemId ? productLine(item, product) : item));
     setProductSearch({ itemId: null, query: '' });
     showDiscountFor(product);
-  }, [countryTaxRates, clientLevel, batchRows]);
+  }, [countryTaxRates, clientLevel, batchRows, lineDefs, products]);
   // v1.10.88 - "Only N left in batch X." under a sale or challan line that
   // takes more than its batch has (this bill counted back). Never blocks.
   const batchWarnings = useMemo(() => (batchRows && [...SALES_INVOICE_TYPES, 'delivery-challan'].includes(invoiceType)
@@ -2336,6 +2421,20 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   const extrasUsed = useMemo(() => usedLineExtras(allBillsForCredit), [allBillsForCredit]);
   const showsExtra = (key) => lineExtraShown(key, { own: invoiceOptions.lineExtras, typeId: getBusinessType(), services: servicesMode, used: extrasUsed });
   const anyLineDiscount = items.some((i) => Number(i.discount) > 0);
+  // v1.10.90 (#276) - not on a sales order: its challans and invoice split the quantities.
+  const freeOnLines = freeQtyOn() && !servicesMode && invoiceType !== 'sales-order';
+  const serialOnLines = showsExtra('serial'); // v1.10.90 (#319)
+  // v1.10.90 (#311) - IMEI / serial stock for the lines (not on a credit note
+  // or a saved bill only viewed): this bill itself is left out.
+  const serialIdx = useSerialStock(allBillsForCredit, savedId, invoiceType !== 'credit-note' && !readOnlyDoc && !servicesMode);
+  const serialCounts = useMemo(() => serialCountsOn(items), [items]);
+  // v1.10.90 (#311) - a credit note: each line's serials on the invoice it is against (by line id), to pick from.
+  const cnFromSerials = useMemo(() => {
+    const ref = String(details.originalInvoiceRef || '').trim().toLowerCase();
+    if (invoiceType !== 'credit-note' || !ref) return null;
+    const inv = ownBills.find((b) => b.invoiceType !== 'credit-note' && String(b.invoiceNumber || '').trim().toLowerCase() === ref);
+    return inv ? new Map((inv.data?.items || []).filter((it) => it.serialNo).map((it) => [it.id, it.serialNo])) : null;
+  }, [invoiceType, details.originalInvoiceRef, ownBills]);
   const addDeliveryCharge = () => {
     if (hasDeliveryCharge) return;
     setItems((prev) => [...prev, deliveryChargeLine(prev)]);
@@ -2519,6 +2618,12 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     setDetails((prev) => ({ ...prev, dueDate: startDueDate(prev.invoiceDate || localToday(), { dueDays: days }) }));
   };
 
+  // v1.10.90 (#265) - a new invoice takes the client's agent (none: cleared).
+  const applyAgent = (cli) => {
+    if (editingSaved || !isModuleEnabled('agents', getEnabledModules())) return;
+    setDetails((prev) => ({ ...prev, ...agentFieldsOf(cli) }));
+  };
+
   const selectSavedClient = (cli) => {
     // Spread the FULL client — earlier versions cherry-picked six fields
     // and silently dropped country/email/phone/isSEZ. Consequence: loading
@@ -2542,6 +2647,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     setSelectedClientId(cli.id);
     setShowClientSuggestions(false);
     applyCreditDays(cli);
+    applyAgent(cli);
     // v1.9.1 — auto-apply per-client print preferences (if set on the client
     // record). Overrides invoice-level defaults for this session. Only fires
     // for NEW bills (not when editing) since editing bills keep saved options.
@@ -2651,6 +2757,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // v1.10.83 - a new client abroad gets their currency on a new invoice.
     if (!editingSaved) setCurrency(currencyForClient(data, profile, { preferred: data.preferredCurrency, lastForeign: invoiceOptions.lastForeignCurrency }));
     applyCreditDays(data);
+    applyAgent(data);
     if (isEditingClient && modalClient?.id) {
       setSelectedClientId(modalClient.id);
       toast(`Client "${data.name}" updated!`, 'success');
@@ -2684,13 +2791,26 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // v1.10.90 - the client's Your fields to print under Bill to, taken from the
+  // saved client when the invoice is saved. A saved invoice keeps its own; a
+  // new one (a copy too) takes the client's as they are now.
+  const clientWithPrintFields = (c, clientId, fresh) => {
+    const saved = clientId ? savedClients.find((x) => x.id === clientId) : null;
+    if (Array.isArray(c.printFields) && !(fresh && saved)) return c;
+    const { printFields: _old, ...rest } = c;
+    const printFields = printSnapshot(fieldsFor(fieldDefs, 'client', { businessKey: businessKeyOf(profile) }), saved?.custom);
+    return printFields.length ? { ...rest, printFields } : rest;
+  };
   const saveInvoiceToDBNow = async (skipStockDeduction = false, extraPatch = {}) => {
     if (readOnlyDoc) {
-      toast(editingBill.convertedTo
+      toast(readOnlyByLogin ? NO_EDIT : editingBill.convertedTo
         ? `Already converted to ${editingBill.convertedTo}, so it is not changed. Use Duplicate to make a new one.`
         : 'A cancelled invoice is not changed. Undo the cancel on the Dashboard, or use Duplicate.', 'warning');
       return null;
     }
+    // v1.10.90 - a field of yours that must be filled, or does not fit.
+    const fieldProblem = firstProblem(invoiceDefs, invoiceValues(invoiceDefs, details));
+    if (fieldProblem) { toast(fieldProblem, 'warning'); return null; }
     // Lazy counter reservation: if this is a NEW bill (no editingBill) and
     // the invoice number is still the peeked value, do the atomic increment
     // now. This means a mounted-but-cancelled form doesn't burn a counter
@@ -2768,8 +2888,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // payment on this bill + `credit-transferred-out` entries on the
     // source overpaid bills. Both are applied inside the try/catch
     // below so a save failure doesn't leave the source bills half-updated.
-    const creditPlan = (!editingBill && creditToApply > 0.005)
-      ? planCreditApplication(client.name, allBillsForCredit, creditToApply, finalInvoiceNumber)
+    const creditPlan = (!editingBill && creditToApply > 0.005 && SALES_INVOICE_TYPES.includes(invoiceType)) // v1.10.90 (#304) - only a sale is paid
+      ? planCreditApplication(client.name, allBillsForCredit, creditToApply, finalInvoiceNumber, profile)
       : null;
 
     // v1.10.41 — Payment-preservation guard. Reported: user recorded
@@ -2798,7 +2918,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       let usedBy = null;
       try {
         usedBy = (await getAllBills()).find((b) => b.id !== renameFrom && (b.payments || b.data?.payments || [])
-          .some((p) => p?.mode === 'credit-applied' && (p.creditSourceBillIds || []).includes(renameFrom)));
+          .some((p) => p?.mode === 'credit-applied' && ((p.creditSourceBillIds || []).includes(renameFrom) || p.creditNoteId === renameFrom))); // v1.10.90 (#304) - or a credit note used on it
       } catch { /* the server's own check still stands */ }
       if (usedBy) {
         toast(`${renameFrom} can't be renumbered: its credit paid ${usedBy.invoiceNumber || usedBy.id}. Keep the number ${renameFrom}.`, 'error', 8000);
@@ -2808,7 +2928,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // v1.10.85 (#185) - the "Received now" payment saved before is left out
     // here and added back below as it is now (or not at all, once cleared).
     const ownNowId = receivedPay.current?.id || null;
-    const seedPayments = withReceivedNow(ownBill ? editingBill.payments : [], ownNowId, null);
+    const ownSplitId = splitPay.current?.id || null; // v1.10.90 (#284)
+    const seedPayments = withReceivedNow(withReceivedNow(ownBill ? editingBill.payments : [], ownNowId, null), ownSplitId, null);
     // Also for a NEW bill once it is saved: its stored copy holds the client
     // credit applied on the first save (and any payment recorded since). A
     // later save started from no payments and wiped them.
@@ -2825,11 +2946,11 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 && p.date === fp.date
                 && (p.mode || '') === (fp.mode || ''))
           );
-          if (!dup && !(ownNowId && fp.id === ownNowId)) seedPayments.push(fp);
+          if (!dup && !(ownNowId && fp.id === ownNowId) && !(ownSplitId && fp.id === ownSplitId)) seedPayments.push(fp);
         }
       } catch { /* non-fatal — reconciliation pass will catch it */ }
     }
-    if (creditPlan?.targetEntry) seedPayments.push(creditPlan.targetEntry);
+    if (creditPlan) seedPayments.push(...creditPlan.targetEntries); // v1.10.90 (#304) - and one per credit note used
     // v1.10.85 (#185) - offered only on a sale that had no payments when it
     // was opened (those are shown, not changed, here). Its date is the
     // invoice date.
@@ -2842,10 +2963,19 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       : ownNowId ? (receivedPay.current?.receiptNo ? { ...nowBase, receiptNo: receivedPay.current.receiptNo } : nowBase)
         : await withNextReceiptNo(nowBase, () => reserveReceiptNo(profile));
     if (nowPayment) seedPayments.push(nowPayment);
+    // v1.10.90 (#284) - the second part of a split, the same way.
+    const splitBase = canReceiveNow && splitNow.shown
+      ? receivedNowPayment({ id: ownSplitId, amount: splitNow.amount, mode: splitNow.mode, date: details.invoiceDate, recordedAt: splitPay.current?.recordedAt })
+      : null;
+    const splitPayment = !splitBase ? null
+      : ownSplitId ? (splitPay.current?.receiptNo ? { ...splitBase, receiptNo: splitPay.current.receiptNo } : splitBase)
+        : await withNextReceiptNo(splitBase, () => reserveReceiptNo(profile));
+    if (splitPayment) seedPayments.push(splitPayment);
     // Cleared (or no longer a sale): its receipt is removed once the bill
     // without the payment is saved (review: removed first, a refused save left
     // the payment on the saved bill with no receipt).
     const removeNowReceipt = ownNowId && !nowPayment ? ownNowId : '';
+    const removeSplitReceipt = ownSplitId && !splitPayment ? ownSplitId : '';
     const seedPaidAmount = seedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
     // v1.10.41 — Recompute status from the merged paid amount rather
     // than trusting editingBill.status. If a payment was recorded on
@@ -2865,7 +2995,9 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // back as Unpaid: into totals and GST returns again, and now stock too.
     const keepCancelled = isIssued && (serverCopy?.status || editingBill.status) === 'cancelled';
     // Paid once the payments cover the total less any TDS the client deducts.
-    const computedStatus = paymentStatusFor({ totalAmount: totals.total, data: { totals } }, seedPaidAmount);
+    // v1.10.90 (#303) - less the GST TDS / TCS recorded on its receipts.
+    const keptGstCredits = ownBill ? (serverCopy?.gstCredits || editingBill.gstCredits) : undefined;
+    const computedStatus = paymentStatusFor({ totalAmount: totals.total, data: { totals }, gstCredits: keptGstCredits }, seedPaidAmount);
     // Preserve 'overdue' when nothing is paid — otherwise trust the
     // freshly computed status.
     const seedStatus = keepCancelled ? 'cancelled' : (computedStatus === 'unpaid' && ownBill && editingBill.status === 'overdue')
@@ -2911,7 +3043,13 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       ...((serverCopy?.einvoice || einvoice) ? { einvoice: serverCopy?.einvoice || einvoice } : {}),
       // v1.10.83 - the "TDS certificate received" tick from Reports › TDS & TCS.
       ...(ownBill && (serverCopy?.tdsCertificate || editingBill.tdsCertificate) ? { tdsCertificate: true } : {}),
-      data: { profile, client: billClient, details: { ...details, invoiceNumber: finalInvoiceNumber }, items: billItems, totals, invoiceType, customTerms, customNotes, internalNote, extraSections, invoiceOptions: invoiceOptionsWithSnapshot, taxInclusive,
+      // v1.10.90 (#303) - GST TDS / TCS recorded on its receipts.
+      ...(keptGstCredits ? { gstCredits: keptGstCredits } : {}),
+      // v1.10.90 - what Your fields print is kept (printFields). A new
+      // invoice takes it now; a saved one keeps its own (the boxes renew it
+      // when typed in), so renaming or deleting a field later does not change it.
+      data: { profile, client: clientWithPrintFields(billClient, linkedClient?.id || selectedClientId, isNewDoc),
+        details: { ...details, ...invoiceFieldsPatch(invoiceDefs, details), ...(!isNewDoc && Array.isArray(details.printFields) ? { printFields: details.printFields } : {}), invoiceNumber: finalInvoiceNumber }, items: billItems, totals, invoiceType, customTerms, customNotes, internalNote, extraSections, invoiceOptions: invoiceOptionsWithSnapshot, taxInclusive,
         termsPresetId, termsTemplateId: selectedTermsId,
         // A converted quotation/proforma/challan's stock moved to its invoice:
         // its own record stays empty, or a save would take the stock twice.
@@ -2953,7 +3091,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       // primary bill still has the credit-applied entry; the source
       // bill's overpayment display just remains stale until it's edited.
       // Toast lets the user know.
-      if (creditPlan?.sourcePatches?.length) {
+      // v1.10.90 (#304) - also with only credit notes used (they need no patch).
+      if (creditPlan) {
         try {
           for (const { updatedBill } of creditPlan.sourcePatches) {
             await saveBill(updatedBill, { overwrite: true });
@@ -2963,6 +3102,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
           toast(`${formatCurrency(applied, invoiceOptions.currency || 'INR')} credit applied from ${from}`, 'success');
           // Refresh local bills list so the credit banner drops for next time.
           getAllBills().then(setAllBillsForCredit).catch(() => {});
+          setCreditSaved((prev) => [...prev, ...creditPlan.targetEntries]);
           setCreditToApply(0);
         } catch (creditErr) {
           console.error('Source-bill credit patch failed:', creditErr);
@@ -3083,18 +3223,22 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // book pairs them). Only after the bill: a refused save (period lock, 423)
     // has thrown before this, leaving nothing half-saved.
     receivedPay.current = nowPayment ? { id: nowPayment.id, recordedAt: nowPayment.recordedAt, receiptNo: nowPayment.receiptNo } : null;
-    if (removeNowReceipt) {
-      try { await deleteReceipt(removeNowReceipt); } catch (err) {
-        if (err?.status !== 404) toast('The invoice is saved without the payment, but its receipt could not be removed. Delete it on the Receipts page.', 'warning', 8000);
+    splitPay.current = splitPayment ? { id: splitPayment.id, recordedAt: splitPayment.recordedAt, receiptNo: splitPayment.receiptNo } : null;
+    // v1.10.90 (#284) - each part of "Received now" (one, or two when split).
+    for (const [removeId, payment, lastSig] of [[removeNowReceipt, nowPayment, receivedReceipt], [removeSplitReceipt, splitPayment, splitReceipt]]) {
+      if (removeId) {
+        try { await deleteReceipt(removeId); } catch (err) {
+          if (err?.status !== 404) toast('The invoice is saved without the payment, but its receipt could not be removed. Delete it on the Receipts page.', 'warning', 8000);
+        }
+        lastSig.current = '';
       }
-      receivedReceipt.current = '';
-    }
-    if (nowPayment) {
-      const receipt = receiptForPayment({ ...bill, id: savedNumber, invoiceNumber: savedNumber }, nowPayment);
-      const sig = JSON.stringify(receipt);
-      if (sig !== receivedReceipt.current) {
-        try { await saveReceipt(receipt); receivedReceipt.current = sig; } catch {
-          toast('The invoice and the payment received are saved, but its receipt could not be saved. Save again to retry.', 'warning', 8000);
+      if (payment) {
+        const receipt = receiptForPayment({ ...bill, id: savedNumber, invoiceNumber: savedNumber }, payment);
+        const sig = JSON.stringify(receipt);
+        if (sig !== lastSig.current) {
+          try { await saveReceipt(receipt); lastSig.current = sig; } catch {
+            toast('The invoice and the payment received are saved, but its receipt could not be saved. Save again to retry.', 'warning', 8000);
+          }
         }
       }
     }
@@ -3170,7 +3314,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
           invoiceType,
           profileId: profile?.id || null,
           profileBusinessName: profile?.businessName || null,
-          items: items.map(i => ({ ...i })),
+          items: withLineFields(items, lineDefs).map(i => ({ ...i })), // v1.10.90 - with their Your fields to print
           customTerms,
           customNotes,
           extraSections,
@@ -3296,6 +3440,9 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
 
   // archive: the copy kept in Saved Invoices, which carries no REPRINT stamp.
   const __buildPDFInner = async (printSettings, archive = false, spacerFit = {}, forPrint = false) => {
+    // v1.10.91 (ERR-134) - the PDF makers (~600 KB) load when a PDF is made,
+    // not with the app, so the first screen opens sooner.
+    const [{ jsPDF }, { default: html2canvas }] = await Promise.all([import('jspdf'), import('../utils/invoiceCanvas')]);
 
     // v1.10.46 — Hoisted from line ~2133 to fix the v1.10.45 regression
     // where `isHeaderOn` / `isFooterOn` (introduced in v1.10.45 for the
@@ -3328,12 +3475,12 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // receipts were previously always 297mm tall regardless of actual
     // content, wasting 15-20cm of blank paper per receipt when the PDF
     // was reprinted.
-    let pdf = new jsPDF({
+    let pdf = withPdfText(new jsPDF({
       orientation: paperCfg.jsPdfOrientation || 'portrait',
       unit: 'mm',
       format: paperCfg.jsPdfFormat,
       compress: true,
-    });
+    }));
     const pdfWidth = pdf.internal.pageSize.getWidth();
     const pdfPageHeight = pdf.internal.pageSize.getHeight();
     const extraPages = printRef.current.querySelectorAll('[data-pdf-page]');
@@ -3534,6 +3681,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
           inv.style.width = `${scalePlan.layoutWidthMm}mm`;
           inv.style.overflow = 'visible'; inv.style.minHeight = 'unset';
           inv.style.border = 'none'; inv.style.boxShadow = 'none'; inv.style.borderRadius = '0';
+          // v1.10.91 (#343) - the letterhead is drawn under each page below, not captured with the invoice.
+          inv.style.backgroundImage = 'none';
           // v1.9.2 — add printing-mode class so CSS rules force darker colours
           // in the PDF capture. Fixes user complaint that A4/A5 output had
           // very-light gray text that faded on paper printers. Users can
@@ -3574,6 +3723,16 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     const mBottom = Math.max(0, Number(printSettings.marginBottom) || 0);
     const mLeft = Math.max(0, Number(printSettings.marginLeft) || 0);
     const mRight = Math.max(0, Number(printSettings.marginRight) || 0);
+
+    // v1.10.91 (#343) - the letterhead fills each page; the margins move only
+    // the invoice. Not on paper that already has it printed, nor on a receipt roll.
+    const letterheadSrc = !isThermalPdf && printSettings.letterheadEnabled && !printSettings.letterheadOnPaper ? printSettings.letterheadImage : '';
+    let letterhead = null;
+    if (letterheadSrc) {
+      try { letterhead = await loadPicture(letterheadSrc); } catch (e) { toast(`${e.message} The invoice is made without it.`, 'warning'); }
+    }
+    const imgMime = imgFormat === 'PNG' ? 'image/png' : 'image/jpeg';
+    const place = (canvas, x, y, w, h) => placeOnLetterhead({ canvas, letterhead, x, y, w, h, pageW: pdfWidth, pageH: pdfPageHeight, mime: imgMime, quality: jpegQuality });
 
     // v1.10.10 — PDF Font Scale now applies at the PDF-placement layer,
     // not just via CSS on the preview. Prior fix (v1.10.9) set an inline
@@ -3644,7 +3803,6 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     if (fitsOnePage) {
       // Single-page fits — no cropping needed. Page 1 has no header/footer
       // bands so we can use the full page height (no v1.10.45 reserve).
-      const mainImg = mainCanvas.toDataURL(imgFormat === 'PNG' ? 'image/png' : 'image/jpeg', jpegQuality);
       const fit = paperCfg.kind === 'thermal' ? 1 : Math.min(1, contentHeightFull / scaledImgHeight);
       const finalH = paperCfg.kind === 'thermal' ? Math.min(scaledImgHeight, contentHeightFull) : scaledImgHeight * fit;
       const finalW = contentWidth * fit;
@@ -3663,15 +3821,16 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       // reasonable page-break unit.
       if (paperCfg.kind === 'thermal') {
         const thermalHeightMm = Math.max(30, Math.ceil(finalH + mTop + mBottom + 2));
-        pdf = new jsPDF({
+        pdf = withPdfText(new jsPDF({
           orientation: 'portrait',
           unit: 'mm',
           format: [paperCfg.widthMm, thermalHeightMm],
           compress: true,
-        });
+        }));
       }
-      pdf.addImage(mainImg, imgFormat, finalX, contentYOffset, finalW, finalH, undefined, 'MEDIUM');
-      pageRecipes.push({ img: mainImg, y: contentYOffset, h: finalH, x: finalX, w: finalW });
+      const placed = place(mainCanvas, finalX, contentYOffset, finalW, finalH);
+      pdf.addImage(placed.img, imgFormat, placed.x, placed.y, placed.w, placed.h, undefined, 'MEDIUM');
+      pageRecipes.push(placed);
     } else {
       // v1.10.8 multi-page path — snap page breaks to safe DOM row boundaries.
       //
@@ -3741,12 +3900,12 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, tmp.width, cropHeight);
         ctx.drawImage(mainCanvas, 0, -start);
-        const pageImg = tmp.toDataURL(imgFormat === 'PNG' ? 'image/png' : 'image/jpeg', jpegQuality);
         const pageMmHeight = (cropHeight * contentWidth) / mainCanvas.width;
         if (i > 0) pdf.addPage();
         const yForThisPage = contentYOffset + (i > 0 ? pageHeaderReserve : 0);
-        pdf.addImage(pageImg, imgFormat, contentXOffset, yForThisPage, contentWidth, pageMmHeight, undefined, 'MEDIUM');
-        pageRecipes.push({ img: pageImg, y: yForThisPage, h: pageMmHeight, x: contentXOffset, w: contentWidth });
+        const placed = place(tmp, contentXOffset, yForThisPage, contentWidth, pageMmHeight);
+        pdf.addImage(placed.img, imgFormat, placed.x, placed.y, placed.w, placed.h, undefined, 'MEDIUM');
+        pageRecipes.push(placed);
       }
     }
 
@@ -3763,11 +3922,11 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
         ...captureOptions(pageEl),
         onclone: (cd) => { showHiddenPaneInClone(cd); cd.querySelectorAll('*').forEach(n => { n.style.letterSpacing = '0px'; n.style.wordSpacing = '0px'; }); }
       });
-      const extraImg = c.toDataURL(imgFormat === 'PNG' ? 'image/png' : 'image/jpeg', jpegQuality);
       const extraH = Math.min((c.height * pdfWidth) / c.width, extraMaxH);
       pdf.addPage();
-      pdf.addImage(extraImg, imgFormat, 0, extraYOffset, pdfWidth, extraH, undefined, 'MEDIUM');
-      pageRecipes.push({ img: extraImg, y: extraYOffset, h: extraH });
+      const placed = place(c, 0, extraYOffset, pdfWidth, extraH);
+      pdf.addImage(placed.img, imgFormat, placed.x, placed.y, placed.w, placed.h, undefined, 'MEDIUM');
+      pageRecipes.push(placed);
     }
 
     // v1.10.3 — scalerEl restoration moved to outer buildPDF's `finally`
@@ -3790,7 +3949,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     // GST Rule 48 for goods: 3 copies. For services: 2 copies.
     // v1.10.3 — Rebuilt to correctly duplicate multi-page invoices. See
     // pageRecipes comment above for background.
-    if (ps.multiCopyEnabled && ps.multiCopyCount > 1) {
+    // v1.10.90 (#308) - not for a quotation, proforma or sales order.
+    if (ps.multiCopyEnabled && ps.multiCopyCount > 1 && printsCopies(invoiceType)) {
       const labels = ps.multiCopyLabels || ['ORIGINAL', 'DUPLICATE', 'TRIPLICATE'];
       const originalPageCount = pageRecipes.length;   // correct: 1 recipe per original page
       // Replay every original page for each additional copy.
@@ -4106,80 +4266,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   // iframe print (rare — chrome/edge/safari all allow it from a user-
   // gesture click, which is our only caller). The false case lets the
   // caller fall back to the PDF path without a toast on the user.
-  const printThermalViaHtml = async () => {
-    if (!printRef.current) return false;
-    const receipt = printRef.current.querySelector('#invoice-preview') || printRef.current;
-    if (!receipt) return false;
-
-    const paperCfg = getPaperSize(invoiceOptions.paperSize, invoiceOptions);
-    const widthMm = paperCfg.widthMm || 80;
-
-    // Collect the document's CSS text so the iframe renders identically.
-    // Cross-origin stylesheets (Google Fonts, etc.) throw on cssRules
-    // access — skip those; thermal renders fine with system fonts.
-    const collectStyles = () => {
-      const parts = [];
-      for (const sheet of Array.from(document.styleSheets)) {
-        try {
-          const rules = sheet.cssRules;
-          if (!rules) continue;
-          for (const rule of Array.from(rules)) parts.push(rule.cssText);
-        } catch { /* cross-origin, skip */ }
-      }
-      return parts.join('\n');
-    };
-
-    const doc = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Print Receipt</title>
-  <style>
-    @page { size: ${widthMm}mm auto; margin: 0; }
-    html, body { margin: 0; padding: 0; background: #fff; color: #000; }
-    #invoice-preview {
-      margin: 0 !important;
-      padding: 0 !important;
-      border: none !important;
-      box-shadow: none !important;
-      background: #fff !important;
-      color: #000 !important;
-      min-height: 0 !important;
-    }
-    ${collectStyles()}
-  </style>
-</head>
-<body>${receipt.outerHTML}</body>
-</html>`;
-
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;left:-99999px;top:0;width:0;height:0;border:0;';
-    iframe.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(iframe);
-
-    try {
-      await new Promise((resolve) => {
-        iframe.onload = resolve;
-        iframe.srcdoc = doc;
-      });
-      // Wait for images (logo, QR) inside the iframe. 3s safety per image.
-      const imgs = iframe.contentDocument?.querySelectorAll('img') || [];
-      await Promise.all(Array.from(imgs).map(img => (
-        img.complete
-          ? Promise.resolve()
-          : new Promise(r => { img.onload = r; img.onerror = r; setTimeout(r, 3000); })
-      )));
-      iframe.contentWindow.focus();
-      iframe.contentWindow.print();
-      // Give the driver ~8s to grab the buffer before we tear down.
-      setTimeout(() => { try { iframe.remove(); } catch { /* ignore */ } }, 8000);
-      return true;
-    } catch (err) {
-      console.warn('Direct thermal print failed, will fall back to PDF:', err);
-      try { iframe.remove(); } catch { /* ignore */ }
-      return false;
-    }
-  };
+  // v1.10.90 (#288 counter) - the iframe printing is in utils/thermalPrint.js (the counter prints with it too).
+  const printThermalViaHtml = () => printReceiptHtml(printRef.current, getPaperSize(invoiceOptions.paperSize, invoiceOptions).widthMm || 80);
 
   // v1.10.3 — Thermal receipts (58mm / 80mm rolls) no longer go through
   // html2canvas → JPEG → jsPDF. That path was 100× the CPU/memory of
@@ -4241,7 +4329,8 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   };
 
   // Prints what the preview shows. Returns true when it was sent to print.
-  const printPreview = async () => {
+  // savedNumber: the invoice's number, to keep a copy of the PDF printed (v1.10.90).
+  const printPreview = async (savedNumber) => {
     try {
       // v1.10.42 — Thermal + user hasn't opted out of direct print?
       // Try the vector-HTML path first. If the browser blocks it
@@ -4252,7 +4341,9 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
         if (ok) return true;
       }
       const pdf = await buildPDF({ forPrint: true });
-      printViaIframe(pdf.output('blob'));
+      const blob = pdf.output('blob');
+      printViaIframe(blob);
+      if (savedNumber) keepPdfCopy(blob, copyBill(savedNumber), { ask: false });
       return true;
     } catch (err) {
       console.error('Print failed', err);
@@ -4269,7 +4360,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       // like Save & Download (it used to print without saving at all).
       const saved = await saveForOutput();
       if (!saved) return;
-      await printPreview();
+      await printPreview(saved);
     } catch (err) {
       console.error('Print failed', err);
       toast('Print failed — try Download PDF instead', 'error');
@@ -4300,7 +4391,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     (async () => {
       setSaving(true);
       try {
-        if (printRef.current && await printPreview()) {
+        if (printRef.current && await printPreview(editingBill.invoiceNumber)) {
           const stored = (await getAllBills()).find((b) => b.id === editingBill.id);
           if (stored) {
             await saveBill({ ...stored, printedCount: (Number(stored.printedCount) || 0) + 1, lastPrintedAt: new Date().toISOString() }, { overwrite: true });
@@ -4345,27 +4436,30 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     await executePrint();
   };
 
-  // The copy kept in the app's "Saved Invoices" folder (Client / Month / file.pdf).
-  const saveToInvoicesFolder = (pdfBlob, fileName) => {
-    const invoiceDate = details.invoiceDate ? new Date(details.invoiceDate) : new Date();
-    const monthName = invoiceDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
-    const params = new URLSearchParams({ name: fileName, client: client?.name || 'General', month: monthName });
-    return fetch(`/api/save-pdf?${params}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: pdfBlob })
-      .then((r) => { if (!r.ok) throw new Error(`save-pdf ${r.status}`); });
-  };
+  // v1.10.90 - a copy in the app's "Saved Invoices" folder only when Settings
+  // -> Print & PDF -> Invoice PDFs says so (asked the first time a PDF is
+  // downloaded or shared; components/PdfCopies.jsx). This is the bill it is
+  // filed under: Saved Invoices\<Company>\<YYYY>\<MM Month>\<TYPE>_<number>.pdf.
+  const copyBill = (no) => ({
+    invoiceNumber: no, invoiceType, invoiceDate: details.invoiceDate,
+    status: editingBill && !editingBill._isDuplicate && !editingBill._convertToType ? editingBill.status : '',
+    data: { profile, client },
+  });
 
   // v1.10.76 (#83) - reported: editing an invoice and pressing Save updated
   // the invoice but left the old PDF in Saved Invoices. If this invoice was
   // ever downloaded or printed, Save now rebuilds that PDF too (no download).
   const refreshSavedPdf = async (savedNumber) => {
-    if (!hasOutput.current || !printRef.current) return;
+    if (!hasOutput.current || !printRef.current || pdfCopiesChoice() !== 'copy') return;
+    const bill = copyBill(savedNumber);
+    if (bill.status === 'cancelled') return;
     try {
       const pdf = await buildPDF({ archive: true });
-      await saveToInvoicesFolder(pdf.output('blob'), `${typeConfig.prefix}_${savedNumber.replace(/\//g, '-')}.pdf`);
+      await savePdfCopy(pdf.output('blob'), bill);
       toast('The PDF in Saved Invoices is updated too', 'info');
     } catch (err) {
       console.error('Saved Invoices PDF refresh failed:', err);
-      toast('Invoice saved, but its PDF in Saved Invoices could not be updated. Use Save PDF.', 'warning');
+      toast('Invoice saved, but its PDF in Saved Invoices could not be updated. Use Download PDF.', 'warning');
     }
   };
 
@@ -4383,18 +4477,14 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       const savedNumber = await saveForOutput();
       if (!savedNumber) return;
       const pdf = await buildPDF();
-      const fileName = `${typeConfig.prefix}_${savedNumber.replace(/\//g, '-')}.pdf`;
+      const fileName = pdfFileName(typeConfig.prefix, savedNumber);
       pdf.save(fileName);
 
       const pdfBlob = pdf.output('blob');
-
-      // Save to local "Saved Invoices" folder (Client Name / Month / file.pdf)
-      const clientName = client?.name || 'General';
-      // A cancelled invoice keeps its CANCELLED-stamped copy in Saved Invoices
-      // (and the original kept for Undo); downloading it again leaves those alone.
-      if (!(readOnlyDoc && editingBill?.status === 'cancelled')) saveToInvoicesFolder(pdfBlob, fileName).catch(() => {});
-
-      toast(`Invoice downloaded & saved to Saved Invoices/${clientName}/`, 'success');
+      toast('Invoice downloaded to your Downloads folder', 'success');
+      // A cancelled invoice keeps its CANCELLED-stamped copy (and the original
+      // kept for Undo); downloading it again leaves those alone.
+      keepPdfCopy(pdfBlob, copyBill(savedNumber));
       uploadToGoogleDrive(pdfBlob, fileName);
 
       // v1.10.3 — auto-print via the shared printViaIframe helper.
@@ -4443,11 +4533,12 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
           data: { details, invoiceOptions, totals },
         };
         const pdf = await buildPDF();
+        keepPdfCopy(pdf.output('blob'), copyBill(savedNumber));
         // v1.10.87 (#226, review) - total due with their other unpaid invoices and
         // the opening balance still owed, as the Invoices list and Clients page count it.
         const receiptsNow = savedClientNow ? await getAllReceipts().catch(() => []) : [];
         const opening = savedClientNow ? openingDue(savedClientNow, allBillsForCredit, receiptsNow || [], profile).due : 0;
-        return { blob: pdf.output('blob'), fileName: `${typeConfig.prefix}_${savedNumber.replace(/\//g, '-')}.pdf`, message: invoiceShareMessage(bill, profile, clientTotalDue(bill, allBillsForCredit, profile, opening).earlier) };
+        return { blob: pdf.output('blob'), fileName: pdfFileName(typeConfig.prefix, savedNumber), message: invoiceShareMessage(bill, profile, clientTotalDue(bill, allBillsForCredit, profile, opening).earlier) };
       } finally { setSaving(false); }
     } });
   };
@@ -4489,13 +4580,14 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
   const tdsTcsOn = isModuleEnabled('tdsTcs', getEnabledModules());
   const ewayOn = isModuleEnabled('ewayBill', getEnabledModules());
   const phoneFirstOn = isModuleEnabled('phoneFirst', getEnabledModules());
+  const agentsOn = isModuleEnabled('agents', getEnabledModules()); // v1.10.90 (#265)
   const orderInfo = isIssuedInvoice && invoiceType === 'sales-order' ? orderSummary(editingBill, allBillsForCredit) : null;
   // v1.10.86 (#147, #189) - the totals while typing, beside Save: the same
   // `totals` the preview prints and Save stores. Received is "Received now"
   // on a new or unpaid sale, else what was already paid on this invoice.
   const money = (n) => formatCurrency(Number(n) || 0, invoiceOptions.currency || 'INR');
   const itemCount = items.filter((i) => String(i.name || '').trim()).length;
-  const receivedShown = canReceiveNow ? Math.max(0, Number(receivedNow.amount) || 0) : paidSoFar;
+  const receivedShown = canReceiveNow ? Math.max(0, Number(receivedNow.amount) || 0) + (splitNow.shown ? Math.max(0, Number(splitNow.amount) || 0) : 0) : paidSoFar;
   const balanceShown = Math.max(0, Math.round((receivableNow - receivedShown) * 100) / 100);
   // v1.10.86 - the short words a folded section shows while closed.
   const clientSummary = [
@@ -4544,6 +4636,35 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
       return false;
     }
   };
+
+  // v1.10.90 (#317) - under "Round-off line": how this invoice rounds (nearest,
+  // up, down) or a round-off typed by hand. The default is in Settings.
+  const manualRound = manualRoundOff(invoiceOptions);
+  const roundOffControls = invoiceOptionOn(invoiceOptions, 'showRoundOff') && (
+    <div className="round-off-choice" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.45rem', fontSize: '0.8rem' }}>
+      <label htmlFor="round-off-mode">Rounding</label>
+      <select id="round-off-mode" className="form-input" style={{ width: 'auto', fontSize: '0.8rem' }}
+        value={invoiceOptions.roundOffManual != null ? 'manual' : (invoiceOptions.roundOffMode || 'nearest')}
+        onChange={(e) => {
+          const v = e.target.value;
+          setInvoiceOptions((prev) => (v === 'manual'
+            ? { ...prev, roundOffManual: String(totals.roundOff || 0) }
+            : { ...prev, roundOffMode: v, roundOffManual: undefined }));
+        }}>
+        {ROUND_OFF_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        <option value="manual">Type the amount</option>
+      </select>
+      {invoiceOptions.roundOffManual != null && (
+        <input type="number" step="0.01" className="form-input" style={{ width: 100, fontSize: '0.8rem' }}
+          aria-label="Round-off amount (minus to take off)" title="Add (or take off with a minus) this amount to the total"
+          value={invoiceOptions.roundOffManual}
+          onChange={(e) => setInvoiceOptions((prev) => ({ ...prev, roundOffManual: e.target.value }))} />
+      )}
+      {manualRound !== null && Math.abs(manualRound) >= 1 && (
+        <span className="text-muted" style={{ fontSize: '0.72rem' }}>A round-off is usually less than 1.</span>
+      )}
+    </div>
+  );
 
   // Field-level toggles, grouped: which of them belong to which panel (tab).
   // Any default field can be left off the PDF without losing its data.
@@ -4606,10 +4727,15 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
           ['showSubtotal', 'Subtotal row'],
           ['showAmountWords', 'Amount in words'],
           ['showRoundOff', 'Round-off line'],
+          // v1.10.90 (#314) - idea from PR #314 by @00Abid; the Tally and Boxed designs only (InvoiceGridLayout.jsx).
+          ...(showGST ? [['chargesBelowTaxes', 'Show 0% charges below the taxes (Tally / Boxed grid)', 'Tally and Boxed designs: 0% lines with no HSN/SAC (packing, freight) and the delivery charges line at 0% print under CGST / SGST instead of in the item table. The total does not change.']] : []),
           ['showHsnSummary', 'HSN/SAC tax summary table'],
           ['showTaxInWords', 'Tax amount in words'],
           // v1.10.89 (#271) - printed only once money is received.
-          ...(getPaperSize(invoiceOptions.paperSize, invoiceOptions).kind === 'thermal' ? [['showPaidBy', 'Paid by (Cash, UPI...) on the receipt']] : []),
+          // v1.10.90 (#318) - on every paper size: A4 prints Paid and Balance due.
+          getPaperSize(invoiceOptions.paperSize, invoiceOptions).kind === 'thermal'
+            ? ['showPaidBy', 'Paid by (Cash, UPI...) on the receipt']
+            : ['showPaidBy', 'Paid (Cash, UPI...) and balance due, once money is received'],
         ]},
         { group: 'Compliance flags (India)', tab: 'details', items: [
           ['reverseCharge', 'Reverse Charge applies (Section 9(3)/9(4)) — recipient pays GST'],
@@ -4760,6 +4886,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 );
               })}
             </div>
+            {section.group === 'Totals' && roundOffControls}
           </div>
         );
       })
@@ -4786,7 +4913,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
     <div className="generator-container">
       {readOnlyDoc && (
         <div className="notice notice-info" role="status" style={{ marginBottom: '0.75rem' }}>
-          {editingBill.convertedTo
+          {readOnlyByLogin ? NO_EDIT : editingBill.convertedTo
             ? `Converted to ${editingBill.convertedTo}. This copy is read-only; you can still download or print it.`
             : 'This invoice is cancelled and read-only; you can still download or print it. Undo the cancel on the Dashboard to change it.'}
           <HelpButton title="When an invoice cannot be changed" doc="invoices#read-only" size={16} />
@@ -4887,10 +5014,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
               needs a Save button". Previously only Download PDF was
               the primary action, forcing users who wanted to save
               without downloading to know Ctrl+S. Now: Save is the
-              PRIMARY action, Download PDF is secondary. Save-only
-              also fires the same "save to Saved Invoices/ folder"
-              + auto-print + Drive sync side effects that generatePDF
-              does — minus the PDF file. */}
+              PRIMARY action, Download PDF is secondary. */}
           <button className="btn btn-primary" onClick={async () => {
             // v1.10.58 (#47) — refuse a blank invoice. Saving reserves an
             // invoice number, so an empty save leaves a permanent gap in a
@@ -4985,7 +5109,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
               picker here only made it possible to issue the invoice from a
               company other than the one on screen. */}
           {/* Client Modal */}
-          <ClientModal show={showClientModal} onClose={() => setShowClientModal(false)} onSave={handleClientModalSave} client={modalClient} isEditing={isEditingClient} defaultCountry={profile?.country} businessKey={businessKeyOf(profile)} />
+          <ClientModal show={showClientModal} onClose={() => setShowClientModal(false)} onSave={handleClientModalSave} client={modalClient} isEditing={isEditingClient} defaultCountry={profile?.country} businessKey={businessKeyOf(profile)} clients={savedClients} />
           {lineToSave && <SaveLineProduct line={lineToSave} units={filterUnitsByMode(units, invoiceOptions.invoiceMode)} saving={savingLine}
             onSave={saveLineProduct} onClose={() => setLineToSave(null)} />}
 
@@ -5068,7 +5192,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
             {/* v1.10.24 — Client credit banner. Shows when the picked
                 client has overpayment sitting unused on prior bills;
                 lets the user apply it as advance on this invoice. */}
-            {!editingBill && clientCredit.available > 0.005 && (
+            {!editingBill && clientCredit.available > 0.005 && SALES_INVOICE_TYPES.includes(invoiceType) && (
               <div style={{
                 marginBottom: '1rem', padding: '0.75rem 1rem',
                 background: 'rgba(3, 105, 161, 0.08)',
@@ -5080,9 +5204,9 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                     <strong style={{ color: '#0369a1' }}>💳 Client has {formatCurrency(clientCredit.available, invoiceOptions.currency || 'INR')} credit</strong>
                     <HelpButton title="Using a client's credit" doc="invoices#client-credit" size={16} />
                     <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>
-                      from {clientCredit.sources.length} prior overpayment{clientCredit.sources.length > 1 ? 's' : ''}
-                      {' '}({clientCredit.sources.map(s => s.invoiceNumber).slice(0, 3).join(', ')}
-                      {clientCredit.sources.length > 3 ? '…' : ''})
+                      {/* v1.10.90 (#304) - credit notes not refunded or used are credit too. */}
+                      from {clientCredit.sources.map(s => `${s.creditNote ? 'credit note ' : ''}${s.invoiceNumber}`).slice(0, 3).join(', ')}
+                      {clientCredit.sources.length > 3 ? '…' : ''}
                     </span>
                   </div>
                   <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
@@ -5110,7 +5234,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 </div>
                 {creditToApply > 0.005 && (
                   <div style={{ marginTop: 6, fontSize: '0.78rem', color: '#0369a1' }}>
-                    → Will apply {formatCurrency(creditToApply, invoiceOptions.currency || 'INR')} as advance from prior overpayment
+                    → Will apply {formatCurrency(creditToApply, invoiceOptions.currency || 'INR')} of the client's credit
                     {creditToApply < clientCredit.available ? ` (${formatCurrency(clientCredit.available - creditToApply, invoiceOptions.currency || 'INR')} credit will remain)` : ''}.
                   </div>
                 )}
@@ -5164,7 +5288,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 <div style={{ display: 'flex', gap: '0.4rem' }}>
                   <input type="text" className="form-input" style={{ flex: 1 }} value={client.name} ref={clientNameRef}
                     onChange={(e) => {
-                      const { drugLicence: _dl, ...rest } = client; // the picked client's own (#277)
+                      const { drugLicence: _dl, printFields: _pf, ...rest } = client; // the picked client's own (#277; v1.10.90 Your fields)
                       setClient({ ...rest, name: e.target.value });
                       setSelectedClientId(null);
                       setShowClientSuggestions(true);
@@ -5434,12 +5558,19 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 batchWarn={batchWarnings[item.id] || ''}
                 showCondition={invoiceType === 'credit-note' && !item.isCharge && !!item.productId}
                 lastBilled={item.productId ? lastBilledMap[`${item.productId}|${item.unit || ''}`] || null : null}
+                pastPrices={item.productId ? pastPricesMap[`${item.productId}|${item.unit || ''}`] || null : null}
                 stockInfo={item.productId && !readOnlyDoc ? lineStock({ item, product: products.find((p) => p.id === item.productId), products, invoiceType, applied: appliedOnOpen }) : null}
                 lineNo={idx + 1}
                 grip={lineDrag.grip}
                 onMoveBy={moveLineBy}
                 dragMark={lineDragMark(item.id, idx)}
                 anyDiscount={anyLineDiscount}
+                freeOn={freeOnLines && !item.isCharge}
+                serialOn={serialOnLines && !item.isCharge}
+                serialChoices={cnFromSerials ? returnSerialChoices(cnFromSerials.get(item.id), item) : serialIdx && !item.isCharge ? serialChoicesFor(serialIdx, item, serialCounts) : null}
+                serialWarn={invoiceType === 'credit-note' ? returnSerialWarning(item) : serialIdx && !item.isCharge ? serialWarning(serialIdx, item, serialCounts) : ''}
+                serialFromInvoice={!!cnFromSerials}
+                lineFields={item.isCharge ? null : lineDefs}
               />
             ))}
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -5504,7 +5635,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 Paid so far <strong>{formatCurrency(paidSoFar, invoiceOptions.currency || 'INR')}</strong>. Payments are recorded and changed on the Dashboard.
               </div>
             )}
-            {canReceiveNow && (Number(receivedNow.amount) > 0 || showsExtra('receivedNow')) && (
+            {canReceiveNow && (Number(receivedNow.amount) > 0 || splitNow.shown || showsExtra('receivedNow')) && (
               <div data-testid="received-now" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: '0.75rem', flexWrap: 'wrap' }}>
                 <label htmlFor="received-now-amount" style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Received now <HelpButton title="Payment received with the invoice" doc="invoices#received-now" size={16} /></label>
                 <input id="received-now-amount" type="number" min="0" step="any" className="form-input"
@@ -5521,8 +5652,32 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                   style={{ width: 150 }}>
                   {PAID_MODES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                 </select>
+                {/* v1.10.90 (#284) - paid two ways: part cash, part UPI. */}
+                {!splitNow.shown && (
+                  <button type="button" className="btn btn-secondary" title="Paid two ways, for example part cash and part UPI"
+                    onClick={() => setSplitNow(prev => ({ ...prev, shown: true, amount: String(restAfter(receivableNow, receivedNow.amount)) }))}
+                    style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}>Split</button>
+                )}
+                {splitNow.shown && (
+                  <span data-testid="received-split" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>and</span>
+                    <input type="number" min="0" step="any" className="form-input" aria-label="Second part received now"
+                      value={splitNow.amount} onFocus={(e) => e.target.select()}
+                      onChange={(e) => setSplitNow(prev => ({ ...prev, amount: e.target.value }))}
+                      style={{ width: 110 }} placeholder="0" />
+                    <button type="button" className="btn btn-secondary" title="Fill in what is left after the first part"
+                      onClick={() => setSplitNow(prev => ({ ...prev, amount: String(restAfter(receivableNow, receivedNow.amount)) }))}
+                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}>Rest</button>
+                    <select className="form-input" aria-label="How the second part was paid" value={splitNow.mode}
+                      onChange={(e) => setSplitNow(prev => ({ ...prev, mode: e.target.value }))} style={{ width: 150 }}>
+                      {PAID_MODES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                    </select>
+                    <button type="button" className="icon-btn" title="Remove the second part" aria-label="Remove the second part"
+                      onClick={() => setSplitNow(prev => ({ ...prev, shown: false, amount: '' }))}><X size={15} /></button>
+                  </span>
+                )}
                 <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                  {Number(receivedNow.amount) > receivableNow + 0.01
+                  {receivedShown > receivableNow + 0.01
                     ? 'More than the balance: the extra is kept as the client\'s credit.'
                     : 'Saved as a payment with the invoice. Cash also goes into the Cash book.'}
                 </span>
@@ -5712,14 +5867,18 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 </div>
               )}
 
+              {/* v1.10.90 (#321) - shipping bill, ports, Incoterms and packing on an export. */}
+              <ExportDetailsFields details={details} setDetails={setDetails} disabled={readOnlyDoc}
+                isExport={(profile?.country || 'India') === 'India' && isForeignClient(client, profile)} iec={String(profile?.iecCode || '').trim()} />
               {/* v1.10.73 - order, dispatch and reference details: the boxes on a
                   Tally-style invoice. Optional; closed unless one is filled.
                   v1.10.86 (#147) - with the payment-details switches, cost centre
                   and purpose code, one fold that says what is filled. */}
               {(() => {
                 const filled = ORDER_DETAIL_FIELDS.filter(f => String(details[f.key] || '').trim()).length
-                  + customFieldsOf(details).filter(f => f.label && f.value).length;
-                const ownFieldNames = savedCustomLabels().length > 0; // #126: open when the user has their own fields
+                  + invoiceDefs.filter(f => String(invoiceValues(invoiceDefs, details)[f.id] ?? '').trim()).length
+                  + oldRowsLeft(invoiceDefs, details).filter(f => f.label && f.value).length;
+                const ownFieldNames = invoiceDefs.length > 0; // #126: open when the user has their own fields
                 const fields = ORDER_DETAIL_FIELDS.filter((f) => detailsAll || detailShown.includes(f.key));
                 const hiddenCount = DETAIL_CHOICES.filter((f) => !detailShown.includes(f.key)).length;
                 const periodBackwards = details.periodFrom && details.periodTo && details.periodTo < details.periodFrom;
@@ -5727,6 +5886,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                 const said = [
                   filled > 0 && `${filled} order / dispatch detail${filled === 1 ? '' : 's'}`,
                   ccOn && details.costCentreName && `cost centre ${details.costCentreName}`,
+                  details.agentName && `agent ${details.agentName}`,
                   details.ecoGstin && 'e-commerce operator GSTIN',
                   invoiceOptions.purposeCode && `purpose code ${invoiceOptions.purposeCode}`,
                   hasAccounts && invoiceOptions.showBankDetails === false && 'bank details not printed',
@@ -5738,6 +5898,29 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                       help={<HelpButton title="Order, dispatch and reference details" doc="invoices#order-details" size={16} />}
                       summary={said || DETAIL_CHOICES.filter((f) => detailShown.includes(f.key)).slice(0, 3).map((f) => f.label).join(', ')}>
                       <div className="grid grid-cols-2 gap-3">
+                        {/* v1.10.90 (#265) - agent / executive, from the client; printed when set. */}
+                        {(agentsOn || details.agentName) && (
+                          <>
+                            <div className="form-group">
+                              <label className="form-label" htmlFor="inv-agent">Agent <HelpButton title="Agents and commission" doc="clients#agents" size={14} /></label>
+                              <input id="inv-agent" type="text" className="form-input" maxLength={80} disabled={readOnlyDoc} value={details.agentName || ''} placeholder="None"
+                                onChange={(e) => setDetails((prev) => ({ ...prev, agentName: e.target.value }))} />
+                            </div>
+                            <div className="form-group" style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
+                              <div>
+                                <label className="form-label" htmlFor="inv-agent-phone">Agent phone</label>
+                                <input id="inv-agent-phone" type="tel" className="form-input" maxLength={20} disabled={readOnlyDoc} value={details.agentPhone || ''}
+                                  onChange={(e) => setDetails((prev) => ({ ...prev, agentPhone: e.target.value }))} />
+                              </div>
+                              <div>
+                                <label className="form-label" htmlFor="inv-agent-commission">Commission %</label>
+                                <input id="inv-agent-commission" type="number" min="0" max="100" step="any" className="form-input" disabled={readOnlyDoc} value={details.agentCommission || ''}
+                                  title="Of the sales value before GST. Not printed." placeholder="None"
+                                  onChange={(e) => setDetails((prev) => ({ ...prev, agentCommission: e.target.value }))} />
+                              </div>
+                            </div>
+                          </>
+                        )}
                         {ccOn && (
                           <div className="form-group">
                             <label className="form-label" htmlFor="cost-centre">Cost centre</label>
@@ -5800,7 +5983,7 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                           {detailsAll ? 'Show fewer boxes' : `Show ${hiddenCount} more box${hiddenCount === 1 ? '' : 'es'}`}
                         </button>
                       )}
-                      <CustomFields details={details} setDetails={setDetails} />
+                      <InvoiceFields defs={invoiceDefs} details={details} setDetails={setDetails} disabled={readOnlyDoc} />
                       {periodBackwards && (
                         <p style={{ margin: '0.4rem 0 0', fontSize: '0.78rem', color: 'var(--warn-text, #b45309)' }}>
                           ⚠ The service period ends before it starts. Check the two dates.
@@ -6466,6 +6649,16 @@ export default function InvoiceGenerator({ onBack, onNew, profile: profileProp, 
                           onChange={(e) => setInvoiceOptions(prev => ({ ...prev, tdsRate: e.target.value }))}
                           placeholder="Rate %" />
                       </div>
+                    )}
+                    {/* v1.10.90 - say what TDS comes to; under Purchase of goods it is 0 until the buyer passes ₹50 lakh a year, which looked like "TDS does not print". */}
+                    {invoiceOptions.showTDS && (
+                      <p className="field-hint" data-testid="tds-amount-hint" style={{ margin: '0.4rem 0 0' }}>
+                        {totals.tdsAmount > 0
+                          ? `TDS on this invoice: ${formatCurrency(totals.tdsAmount, invoiceOptions.currency || baseCurrency)}, printed below the total.`
+                          : isPurchaseOfGoodsTds(invoiceOptions.tdsSection || tdsList[0].code)
+                            ? `TDS on this invoice: ${formatCurrency(0, invoiceOptions.currency || baseCurrency)}, so it does not print. Under Purchase of goods, TDS is only on what this client buys above ₹50 lakh in the year (so far ${formatCurrency(clientYtd || 0, 'INR')}). For services or contract work, pick that section instead.`
+                            : `TDS on this invoice: ${formatCurrency(0, invoiceOptions.currency || baseCurrency)}, so it does not print. Enter a rate above 0.`}
+                      </p>
                     )}
                   </div>
                 )}

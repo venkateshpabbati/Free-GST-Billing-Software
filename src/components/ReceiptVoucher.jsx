@@ -8,6 +8,7 @@ import { confirmAction, promptAction } from './ConfirmModal';
 import HelpButton from './HelpButton';
 import PageHeader from './PageHeader';
 import ReceiptForm, { stripReceiptFromBill, saveBillPayments } from './ReceiptForm';
+import { withGstCredit } from '../utils/gstTdsCredit';
 import { isReceiptsPayment } from '../utils/bankMatch';
 import { RECEIPTS_CHANGED_EVENT, receiptInvoices } from '../utils/receiptAlloc';
 
@@ -91,7 +92,9 @@ export default function ReceiptVoucher() {
         const fresh = await getAllBills();
         for (const [id, payments] of removed) {
           const bill = (fresh || []).find(b => b.id === id);
-          if (bill) await saveBillPayments(bill, [...(bill.payments || []).filter(p => !isThis(p)), ...payments]);
+          // v1.10.90 (#303) - with its GST TDS / TCS back on the invoice.
+          const back = bill && rcp.gstCredit && payments.length ? withGstCredit(bill, rcp, { ...rcp.gstCredit, date: rcp.date }) : bill;
+          if (back) await saveBillPayments(back, [...(back.payments || []).filter(p => !isThis(p)), ...payments]);
         }
         toast('Receipt brought back', 'success');
       } catch { toast('Could not bring the receipt back', 'error'); }
@@ -133,15 +136,26 @@ export default function ReceiptVoucher() {
           .receipt-sig { text-align: center; }
           .receipt-sig-line { width: 180px; border-bottom: 1.5px solid #1e293b; margin-bottom: 0.25rem; }
           .receipt-sig-label { font-size: 0.75rem; color: #64748b; }
+          .receipt-logo { display: block; max-height: 60px; max-width: 180px; object-fit: contain; margin: 0 auto 0.5rem; }
           .business-name { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.25rem; }
           .business-details { font-size: 0.75rem; color: #64748b; }
           @media print { body { margin: 0; } .receipt-box { border: none; } }
         </style></head><body>
         ${el.innerHTML}
-        <script>window.print(); window.close();</script>
         </body></html>
       `);
       printWindow.document.close();
+      // v1.10.91 (#348) - "in receipt no print option". The window used to
+      // print itself with a script inside it, which the app's own security rule
+      // (script-src 'self') blocks: it opened and nothing happened. The app
+      // prints it now, once the logo has loaded (3 s at most).
+      const pictures = [...printWindow.document.images].map((img) => (img.complete ? null
+        : new Promise((done) => { img.onload = img.onerror = done; setTimeout(done, 3000); })));
+      Promise.all(pictures).then(() => {
+        printWindow.onafterprint = () => printWindow.close();
+        printWindow.focus();
+        printWindow.print();
+      });
       setPreviewReceipt(null);
     }, 100);
   };
@@ -183,6 +197,8 @@ export default function ReceiptVoucher() {
         <div style={{ position: 'absolute', left: '-9999px' }} ref={receiptRef}>
           <div className="receipt-box">
             <div className="receipt-header">
+              {/* v1.10.91 (#348) - the business logo, as on its invoices. */}
+              {profile.logo && <img className="receipt-logo" src={profile.logo} alt="" />}
               <p className="business-name">{profile.businessName || 'Your Business'}</p>
               <p className="business-details">{profile.address}</p>
               {profile.gstin && <p className="business-details">GSTIN: {profile.gstin}</p>}

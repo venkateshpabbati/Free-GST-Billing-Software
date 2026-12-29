@@ -169,7 +169,7 @@ export default [
 
 <section id="pdf-features">
 <h2>PDF &amp; universal print features</h2>
-<p>The grey box <b>📄 PDF &amp; universal print features</b> holds the groups below. They apply to every paper size, A4, A5, Letter, Legal and thermal, unless a group says otherwise. Each group title has its own ${ui('?')}.</p>
+<p>The grey box <b>📄 For every invoice, PDF and paper</b> (called PDF &amp; universal print features before version 1.10.90) holds the groups below. From version 1.10.90 Auto-print, Watermark, Multi-copy, Signature, Terms &amp; Conditions and Company letterhead are shown; the others, and the date and number format, are under ${ui('More print options')}: click it to open it (the app remembers it is open). They apply to every paper size, A4, A5, Letter, Legal and thermal, unless a group says otherwise. Each group title has its own ${ui('?')}.</p>
 <p>Some groups only show for certain <a href="#business-type">business types</a>: Multi-copy for Wholesale and Manufacturing, Customer feedback QR and Reprint tracking for Retail and Restaurant, Dual currency for Freelancer and Service. With no business type chosen, everything shows.</p>
 </section>
 
@@ -197,6 +197,7 @@ export default [
   <li>DUPLICATE FOR TRANSPORTER</li>
   <li>TRIPLICATE FOR SUPPLIER</li>
 </ul>
+<p>Quotations, proformas and sales orders are not bills: they always print one copy with no label, and say "Quotation for", "Prepared for" or "Customer" where an invoice says "Bill to". A delivery challan says "To" and keeps its copies.</p>
 <p>Shown for the Wholesale and Manufacturing business types, or with none chosen.</p>
 </section>
 
@@ -296,10 +297,11 @@ export default [
 
 <section id="letterhead">
 <h2>Company letterhead</h2>
-<p>If you have printed stationery, upload it as a picture and invoices print on top of it.</p>
+<p>Your letterhead can be printed with each invoice, or you can print on paper that already has it.</p>
 <ol class="steps">
   <li><strong>Turn it on</strong>Tick <b>Use pre-printed letterhead image</b>.</li>
-  <li><strong>Upload</strong>Under <b>Upload letterhead</b>, pick a PNG, JPG or WebP picture of the full A4 page, up to 3 MB. Until you do, a yellow warning says the switch does nothing yet.</li>
+  <li><strong>Paper already printed?</strong>Tick <b>My paper already has the letterhead printed on it</b>. Nothing is printed for the letterhead; the invoice goes in the space you leave with the top and bottom <a href="#margins">margins</a>. You can still upload a picture of your paper: it only shows on screen, to line things up.</li>
+  <li><strong>Upload</strong>Otherwise, under <b>Upload letterhead</b>, pick a PNG, JPG or WebP picture of the full A4 page. It fills every page of the PDF and the print, and the invoice prints on top of it inside the margins. Until you upload one, a yellow warning says the switch does nothing yet.</li>
   <li><strong>Avoid printing your details twice</strong><b>Hide invoice header block</b>, on by default, drops the app's own header because the letterhead already has your name and address.</li>
 </ol>
 <p>${ui('Remove letterhead')} takes the picture off. Use <a href="#margins">Print margins</a> to keep the invoice clear of the letterhead's printed parts.</p>
@@ -317,6 +319,7 @@ export default [
 
 <section id="formats">
 <h2>Formatting: date, number, currency</h2>
+<p>Under ${ui('More print options')}, as <b>📅 Date, number and currency format</b> (called Formatting before version 1.10.90).</p>
 <div class="table-wrap"><table>
   <tr><th>Setting</th><th>Options</th></tr>
   <tr><td>Date format</td><td>02 Apr 2026 (Indian, the default), 02-Apr-2026, 02/04/2026, 04/02/2026 (US), 2026-04-02, or ISO 8601</td></tr>

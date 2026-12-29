@@ -50,6 +50,7 @@ export default function BooksLockSettings() {
       title: `Close the books up to ${typed}?`,
       message: 'Invoices, purchases, expenses, receipts, debit notes and cash book entries dated on or before that day can no longer be added, changed or deleted. Payments against them can still be recorded. You can open the books again here.',
       confirmLabel: 'Close the books',
+      tone: 'warning',
     })) return;
     try {
       const pin = await appPinIfOn();
@@ -81,6 +82,7 @@ export default function BooksLockSettings() {
       <p className="save-note">Nothing to save: each button works when you click it.</p>
       <p className="page-subtitle mb-4">
         After you file a month&apos;s GST returns, close the books up to its last day so nothing in it changes by mistake.
+        With more than one business, each closes its own books: this closes the business open now.
       </p>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
         <label htmlFor="books-upto" className="form-label" style={{ margin: 0 }}>Closed up to</label>

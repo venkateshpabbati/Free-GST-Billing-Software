@@ -44,6 +44,10 @@ export const DEFAULT_PRINT_SETTINGS = {
   // -- Auto-print --
   autoPrintOnSave: false,   // send to default printer immediately after Save & PDF Download
 
+  // -- v1.10.90 Invoice PDFs: '' (not asked yet) | 'downloads' | 'copy' (also
+  // kept in Saved Invoices, by company, year and month; components/PdfCopies.jsx)
+  pdfCopies: '',
+
   // -- Watermark --
   watermarkEnabled: false,
   watermarkText: 'DUPLICATE', // 'PAID' | 'DUPLICATE' | 'DRAFT' | 'OVERDUE' | 'COPY' | (custom text)
@@ -140,6 +144,7 @@ export const DEFAULT_PRINT_SETTINGS = {
   letterheadImage: '',       // base64 data URL — full-page A4 background (renders behind content)
   letterheadOpacity: 100,    // 0-100 (typically 100 for pre-designed letterhead)
   letterheadHideHeader: true, // when using letterhead, most users hide the generated header block
+  letterheadOnPaper: false,  // v1.10.91 (#343) - the paper already has it printed: the picture (if any) is only a guide on screen
 
   // -- Preview zoom (app-only, saved for user's preference) --
   previewZoom: 100,          // 50-200 percent

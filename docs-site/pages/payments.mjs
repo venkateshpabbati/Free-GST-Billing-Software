@@ -101,6 +101,17 @@ export default [
 <p>The receipt itself is for the money received only. Editing or deleting the receipt changes or removes its payment, but the TDS stays on the invoice, as when you delete a payment on the Dashboard: to change or remove it, open the invoice and change TDS under ${ui('Customise')}.</p>
 </section>
 
+<section id="gst-tds">
+<h3>GST TDS or GST TCS taken off</h3>
+<p>A government department deducts <b>GST TDS</b> (usually 2% of the value before GST) from a payment, and an e-commerce operator keeps <b>GST TCS</b> (usually 0.5%). This is GST, not income-tax TDS, and it is kept apart from it. On a receipt against one Indian invoice, tick <b>GST TDS / TCS taken off</b>:</p>
+<ol class="steps">
+  <li><strong>Pick which</strong><b>GST TDS</b> or <b>GST TCS</b>. The usual amount fills in; change it to what the payment advice says. If <b>Amount</b> was still what the invoice is owed, it drops by it.</li>
+  <li><strong>Check the line</strong>It says, for example, <b>Received ₹3,48,000 + GST TDS ₹6,000 = ₹3,54,000 settles INV/2026-27/0012</b>.</li>
+  <li><strong>Save</strong>The invoice is owed that much less, so it can become Paid. The credit is listed in <a href="reports.html#gst-tds-credit">Reports, TDS &amp; TCS</a>.</li>
+</ol>
+<p>Editing the receipt changes it; deleting the receipt (with its payment) takes it off the invoice. Both kinds can be on one receipt with income-tax TDS. More on these taxes: <a href="gst-basics.html#gst-tds-tcs">GST TDS and GST TCS</a>.</p>
+</section>
+
 <section id="edit-receipt">
 <h2>Editing a receipt (Edit Payment Receipt)</h2>
 <p>Click the pencil on a receipt's row. The same form opens, titled <b>Edit Payment Receipt</b>, with everything filled in. Change what you need and click ${ui('Save Receipt')}. The receipt keeps its number.</p>
@@ -165,7 +176,7 @@ export default [
 <section id="what-it-is">
 <h2>What the cash book is for</h2>
 <p>Use it for cash that does not belong on an invoice or a bill: money taken at the counter, an advance from a customer, salary paid in cash, tea and snacks, auto fare, money you take home, or cash you deposit in the bank. Each entry is either <b>Money in</b> or <b>Money out</b>, with an amount, a date, a name (who or what) and a note if you like.</p>
-<p>Open it from ${ui('Cash & bank')} in the sidebar (it was called Cash book before). If you do not see it, tick <b>Cash book</b> under <b>Menu</b> in <a href="settings.html#features">Settings, Features</a> and save. It is on to start, whatever your business type.</p>
+<p>Open it from ${ui('Cash & bank')} in the sidebar (it was called Cash book before). If you do not see it, switch on <b>Cash book</b> under <b>Menu</b> in <a href="settings.html#features">Settings, Features</a> (it works at once). It is on to start, whatever your business type.</p>
 <p>Each business has its own cash book, like its expenses and receipts. Switching the business at the top of the sidebar shows that business's cash.</p>
 <p>The screen has, from top to bottom: the <a href="#cash-in-hand">cash in hand cards</a>, the <a href="#add-entry">entry form</a>, the <a href="#filters">dates and search</a> bar, and the <a href="#list">list</a> with its <a href="#export">Print / PDF, Excel and CSV</a> buttons.</p>
 <figure><img src="assets/img/cash-book.png" alt="The Cash book: cash in hand, today and this month cards, the New entry form with Money in and Money out, the search bar, and the month's list with an opening balance, tea, auto fare, a cash sale, an invoice payment and a bank deposit, each with its running balance." loading="lazy"><figcaption>The cash book for a month. The invoice payment received in cash comes in by itself, and the balance runs down the right.</figcaption></figure>

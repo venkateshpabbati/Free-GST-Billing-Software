@@ -730,6 +730,398 @@ and confirm the browser opens on `http://localhost:47371` with no warning.
 
 ---
 
+## ERR-134 - The app is slow to open, or does not open at all
+
+**Version:** v1.10.90 (#332, #347, and the not-opening reports before them)
+**Reported by:** @SANDEEP-ENT, issues #332 and #347 (28-29 Dec 2026); found
+while fixing ERR-130
+
+**Symptom.** With big books (5,000 bills, two businesses) the app took 7-12
+seconds to answer after it opened, the bills list 11-15 seconds, and the
+screen froze for up to 4 seconds at a time. Sometimes it never opened: the
+start screen stayed up, or nothing showed at all.
+
+**Cause.** Several things, each harmless on small books:
+- The one-time "separate the books per business" job ran at EVERY start,
+  read every record and planned again before the server answered anything,
+  even when nothing had changed since the last run.
+- The scan that moves pictures out of invoices also ran at every start,
+  over every backup folder too. Worse, it was meant to let the server answer
+  between files, but files with no picture (nearly all) skipped that wait:
+  5,000 bills were read in one 15-second block, and the server could not
+  even take a connection. When it ended it threw away the folders read
+  meanwhile, so the separation read them all again.
+- The PDF makers (about 600 KB) loaded with the first screen.
+- The server re-read a whole folder (thousands of files) 5 seconds after
+  its last read, so a busy screen read the same bills again and again.
+- Recurring invoices read all bills once per template.
+- The update check had a timer that a stuck connection could outlive.
+- The page counted the server as gone after missed checks even when the
+  profile had loaded, and the bell recomputed on every change.
+- The Windows window waited for WebView2 with no time limit; clicking the
+  icon while Quit was still stopping the server did nothing.
+- Run hidden from the icon, the ZIP's first start downloaded Node.js where
+  nobody could see it (the winget question waited for ever).
+- When the app's code could not load after the one automatic retry, the
+  window stayed white with no message.
+
+**Rule.** Nothing that reads every record runs before the server answers,
+and nothing runs again when its inputs have not changed. Every wait has a
+time limit, and every failure ends on a screen with details to copy.
+
+**Fix (v1.10.91).**
+- The separation job remembers a fingerprint of the records with no
+  business; at start it skips when that is unchanged.
+- Pictures are moved once per folder (a `.pictures-moved` marker); a
+  restore still scans. The scan waits for the server before every file, and
+  keeps the folders read meanwhile unless it rewrote something.
+- The PDF makers load when a PDF is made (vite.config.js chunks by package
+  folder: jspdf's own dependencies, used at start, stay out of 'pdf').
+- Lists over 300 files are re-read only when the folder changed; folders
+  are read in the background right after the server starts, and a list
+  request waits for that read instead of starting its own.
+- Recurring invoices read bills once. `HEAD /api/profile` answers at once.
+  The update check stops after 4 seconds.
+- The window gives WebView2 60 seconds, then opens the app in Edge; a click
+  during Quit opens the app again after it closes.
+- The ZIP opens a visible window for the one-time Node.js and package setup.
+- The start-up guard shows "The app could not load" with Copy details and
+  Try again.
+
+**Guard.** picture-store-test "the move lets the server answer between
+files"; separate-books-server-test "#332 a second start with nothing new
+does not plan the books again" (no new backup, `.pictures-moved` written, HEAD
+answers). The window, ZIP and guard changes have no automated test: check
+by hand (PRE_RELEASE_CHECKS).
+
+---
+
+## ERR-133 - Pre-printed letterhead and print margins don't work
+
+**Version:** v1.10.90 (#343)
+**Reported by:** @deepizandu, issue #343 (28 Dec 2026)
+
+**Symptom.** "Pre printed letterhead doesn't work, as well as the print
+margins. They both don't adjust the print according to the pre printed
+letterhead." Top margin 45 mm, bottom 25 mm, a letterhead picture uploaded.
+
+**Cause.** The letterhead was the invoice's CSS background
+(`backgroundSize: cover` on #invoice-preview), so it was captured with the
+invoice: the PDF copy drops the sheet's page height, so it was stretched over
+the invoice's own height (cut off or missing on a short bill, one picture
+across every page of a long one). The margins moved and shrank that picture
+along with the text. A user whose paper already had the letterhead could not
+hide the app's header without uploading a picture to print over it.
+
+**Rule.** Page furniture (letterhead, page header, page number) belongs to the
+PDF page, never to the captured invoice: the margins move only the invoice.
+
+**Fix (v1.10.91).** The capture leaves the letterhead out; each PDF page is put
+together on a canvas (utils/letterheadPage.js): the letterhead fills the page,
+the invoice is multiplied over it inside the margins (jsPDF has no blend
+modes). New setting **My paper already has the letterhead printed on it**
+(letterheadOnPaper): nothing printed for it, the header hidden without a
+picture, a picture only a guide on screen. Not used on thermal rolls.
+
+**Guard.** None automated in the repo. Checked in Edge on scratch books: the
+PDF page is one A4 picture with the letterhead's top band at the top and its
+bottom band at the bottom (the old code: a 0.61-ratio picture, no letterhead);
+with the paper option, no letterhead in the PDF.
+
+---
+
+## ERR-132 - Client import drops the PIN code
+
+**Version:** v1.10.90 (#345)
+**Reported by:** @debudosti, issue #345 (28 Dec 2026)
+
+**Symptom.** "While importing client list, there is no pin code. In your
+client sample file also there is no pin code."
+
+**Cause.** The client form has City and PIN code, but the client CSV mapping
+(listCsv CLIENT_FIELDS), the export columns and the sample left both out, so
+an imported PIN code was dropped without a word.
+
+**Rule.** A field on the client form is a column in the client import, export
+and sample, read under its usual headings.
+
+**Fix (v1.10.91).** City (City, Town) and PIN code (PIN code, Pincode, PIN,
+Postal code, ZIP) are read, exported and in the sample.
+
+**Guard.** csv-test (#345: sample and other headings) and csv-fields-test
+(export row imports back with city and PIN code).
+
+---
+
+## ERR-131 - Print on the Receipts page does nothing
+
+**Version:** v1.10.90 (#348)
+**Reported by:** @fnsolutions2020, issue #348 (29 Dec 2026)
+
+**Symptom.** "In receipt no print option and no logo and GST number." Print on
+a receipt in the Receipts list opened a window and no print box came up.
+
+**Cause.** The receipt window printed itself with a `<script>` written into
+it. The app's Content-Security-Policy is `script-src 'self'` (no inline
+scripts), and a window opened from the app keeps that policy, so the script
+never ran. Neither receipt layout had the logo. The GSTIN prints only when it
+is saved in Settings.
+
+**Rule.** Never write a `<script>` into a window or frame the app opens: the
+app's own CSP blocks it. Call the window's print() from the app's code, after
+its pictures have loaded (TableExport does the same).
+
+**Fix (v1.10.91).** ReceiptVoucher prints the window from the app once its
+images load (3 s at most) and closes it after printing. Both receipts (the
+Receipts page and the Dashboard's) show the business logo.
+
+**Guard.** None automated (it needs a print dialog). By hand: Receipts, Print
+on a row, the print box opens with the logo.
+
+---
+
+## ERR-130 - Stuck on "Starting again..." when the app opens
+
+**Version:** v1.10.90 (#332, #347)
+**Reported by:** @SANDEEP-ENT, issues #332 and #347 (28-29 Dec 2026)
+
+**Symptom.** The window stayed on "Starting again..." and then "Still not
+started ... TimeoutError: signal timed out"; it opened on the third try.
+
+**Cause.** The page asks `HEAD /api/profile` (8 s limit) whether the server is
+up. Since v1.10.90 every request that is not a GET waits while the books are
+separated per business, which runs at every start with two or more
+businesses and reads every record. HEAD is not GET, so the check waited for
+the whole run and timed out again and again on big books. The window's own
+check (`GET /api/version`) answered, so it never stepped in.
+
+**Rule.** A wait for background work holds only changes (POST, PUT, DELETE)
+and the lists that work changes. HEAD is a read, like GET.
+
+**Fix (v1.10.91).** separateBooks waitsForSeparation: GET and HEAD go
+straight through unless the path is one of the separated lists.
+
+**Guard.** separate-books-test "#332 the start screen's check never waits".
+Why the separation took so long at every start: ERR-134.
+
+---
+
+## ERR-129 - All data gone after changing the business name
+
+**Version:** v1.10.81, still in v1.10.90 (#328)
+**Reported by:** @rachanabmw0-lgtm, issue #328 (26 Dec 2026)
+
+**Symptom.** "Business name change karne ke bad business ka sara data delete
+ho ja raha hai": after saving a new business name, every invoice, purchase,
+receipt and expense vanished. Nothing was deleted: the files were all there.
+
+**Cause.** Each record keeps the business details it was made under (an
+issued invoice prints them). belongsToProfile matches a record to a business
+by GSTIN, else by name. A business with no GSTIN that changed its name no
+longer matched any of its older records, so every screen hid them and, with
+separate books, the server refused them as another business's. A corrected
+GSTIN did the same. The v1.10.90 rename moved only clients, products,
+suppliers and stock adjustments.
+
+**Rule.** A business's identity can change; its records must not depend on
+the details staying the same. Never rewrite an issued invoice's seller details
+to follow a rename.
+
+**Fix (v1.10.91).** A business saved under a corrected name or GSTIN keeps the
+old ones (formerNames / formerGstins, utils withFormerDetails, saved by
+Settings), and belongsToProfile counts records made under them as its own. The
+server keeps only former details that business really had, never one another
+saved business uses (keepOwnFormers); a save counts as a rename only when it
+names the old details as former ones, and never when the new details are
+another saved business's (that is a switch). A business may not be saved
+under a name or GSTIN another business had before: refused with a message
+naming it (formerOwner), never moved silently. A backup's former lists are
+cleaned on import (tidyFormerDetails). Period locks (recordBusinessKey) and
+recurring templates (templateBusiness) follow too.
+
+**Guard.** separate-books-test (#328 cases) and separate-books-server-test:
+rename with no GSTIN, a corrected GSTIN, renaming back, another business's
+name refused as a former one, a saved business typed over the open one, a new
+business under an old name refused (from both save routes), a broken former
+list, and a backup's former names.
+
+---
+
+## ERR-128 - "Change numbering for all 2 businesses?" would not close
+
+**Version:** v1.10.89 - not reproduced
+**Reported by:** a user, by video to the maintainer (23 Dec 2026)
+
+**Symptom.** Two businesses on shared numbering. After changing "Start
+numbering from" and clicking Save number format, the box opened, and clicking
+Change for all or Cancel did nothing for about 50 seconds. Six minutes later the
+user had switched to Own numbering and saved without a prefix (the fix
+below covers that part).
+
+**Cause.** Not found. The same steps (two businesses, counter at 2616, start
+0005) close the box and save, in v1.10.89 and in v1.10.90. The buttons, the
+tooltips and every page-wide click listener were checked.
+
+**Rule.** Ask the user for: the exact version, whether Esc or Enter closes it,
+and whether it happens again after closing and opening the app.
+
+**Fix (v1.10.90).** Only the follow-on: with Own numbering and no prefix, the
+warning now names the box ("type it in Prefix for this business") and the
+cursor goes to it (InvoiceNumberSettings.jsx save, ownPrefixProblem).
+
+**Guard.** None yet.
+
+---
+
+## ERR-127 - TDS ticked on an invoice, but it does not print
+
+**Version:** up to v1.10.89 - fixed in v1.10.90
+**Reported by:** a user, by screenshot to the maintainer (Dec 2026)
+
+**Symptom.** TCS ticked shows on the invoice; TDS ticked shows nothing.
+
+**Cause.** The section picked was 393(1) Table Sl. 8(ii), Purchase of goods
+(194Q before April 2026). TDS under it is only on what a buyer buys above
+Rs 50 lakh in the year, so a Rs 5.4 lakh invoice gets TDS 0, and 0 is not
+printed. Nothing on screen said so. (The invoice was for works contract
+services, which needs the contractor section.)
+
+**Rule.** A tax box that works out to 0 says so, and why, next to the box.
+
+**Fix (v1.10.90).** InvoiceGenerator.jsx: under the TDS fields a line gives
+the TDS on this invoice; at 0 under Purchase of goods it explains the
+Rs 50 lakh limit, shows the client's total so far, and points to the services
+or contract sections (data-testid tds-amount-hint).
+
+**Guard.** None automated yet; checked by hand on test books (26 Dec 2026).
+
+---
+
+## ERR-126 - The Problem log is full of "Not Found" stacks and old problems
+
+**Version:** v1.10.83 to v1.10.89 - fixed in v1.10.90
+**Reported by:** the maintainer (screenshot of Support & About -> Problem log, 22 Dec 2026)
+
+**Symptom.** The Server log shows "[api:not-found] NotFoundError: Not Found"
+with ten lines of library stack each, from months ago; a "Failed to fetch
+dynamically imported module" from 31 Oct is still listed; and the server log
+tips include "The app's engine is not running" while the engine is plainly
+answering.
+
+**Cause.** `errRes()` wrote every error to errors.log, 404s included, with the
+full stack: on the maintainer's PC 98 of 116 entries were 404s and 1040 of 1156
+lines were stack lines, so "100 recent lines" held about nine 404s. Nothing
+ever aged out, and the server log tips matched browser-only problems copied
+into errors.log.
+
+**Rule.** errors.log holds real faults only (5xx and 413), one line each. What
+people read is the last 30 days, one line per problem, the app's own stack
+lines only. A browser "old copy" problem goes once the app is updated.
+
+**Fix (v1.10.90).** `tidyErrorLog`, `stillRelevant`, `BROWSER_ONLY_PROBLEMS` in
+src/utils/errorReport.js; errRes logs only 5xx/413 (and rotates the file);
+/api/errors-log and the Report a problem details use tidyErrorLog;
+problemLog.js drops old entries; ProblemLog.jsx skips browser-only tips.
+
+**Guard.** scripts/errors-test.mjs "[Server log]" (10 checks).
+
+---
+
+## ERR-125 - Can't upload the logo, signature or stamp
+
+**Version:** up to v1.10.89 - fixed in v1.10.90
+**Reported by:** GitHub #322 (Windows 10, no message given)
+
+**Symptom.** Choosing a logo, signature or stamp does nothing useful, or the
+business details will not save ("Could not save the business details").
+
+**Cause.** Pictures over 5 MB (most phone photos) were refused. Smaller ones
+were kept as 1024 px PNGs, and logo + signature + stamp together could pass the
+server's 5 MB request limit, so the save failed with a message that did not
+say why. The Print & PDF letterhead went in whole (up to 3 MB) and a failed
+save of it was silent.
+
+**Rule.** Every picture the user picks is shrunk in the browser before it is
+saved, whatever its size, and a save that fails names the picture and the
+reason.
+
+**Fix (v1.10.90).** `src/utils/shrinkPicture.js` for the logo, signature and
+stamp (Settings, first-run guide) and the letterhead (1600 px JPEG);
+SettingsView / WelcomeGuide / PrintSettings say which picture is too big or
+why the save failed. HEIC files get a clear "not supported" message.
+
+**Guard.** None automated for the upload itself; ERR-122's picture-store test
+covers the server side.
+
+---
+
+## ERR-124 - An invoice PDF looks corrupted after sending it on WhatsApp
+
+**Version:** up to v1.10.89 - fixed in v1.10.90 (part in v1.10.89)
+**Reported by:** GitHub #313 (v1.10.88, Windows 11, sent to a client on WhatsApp)
+
+**Symptom.** The PDF the client gets is blank in places, cut short, or its
+letters look jumbled.
+
+**Cause.** Several, none confirmed without the user's file:
+- v1.10.88's PDFs had overlapping letters and heavy bold (ERR-112) and doubled
+  table lines (ERR-111), which look garbled on a phone; fixed in v1.10.89.
+- A long invoice made a capture canvas bigger than the browser allows (32,000
+  px, or 16.7 million px on an iPhone), and those pages came out blank.
+- Copying the same invoice's PDF again rewrote the clipboard file while
+  WhatsApp was still uploading it.
+- File names kept `: # %` or a trailing dot, which some phones reject.
+- PDFs from the Invoices list did not wait for the invoice font.
+
+**Rule.** Every PDF path goes through invoiceCanvas.js, whose scale must keep
+the canvas inside the browser's limit; a file handed to another app is never
+rewritten; every PDF name goes through `safePdfName`.
+
+**Fix (v1.10.90).** `fitScale` in invoiceCanvas.js; a folder per copy for
+`/api/control-panel/copy-pdf`, cleaned by `cleanShareTmp`; `safePdfName` in
+share.js used by `sendPdfOnWhatsApp`; billPdf.js waits for the font.
+
+**Guard.** scripts/invoice-fit-test.mjs and scripts/whatsapp-pdf-test.mjs.
+
+---
+
+## ERR-123 - Stuck on "Starting... this page will open automatically" on a PC with no internet
+
+**Version:** v1.10.84 (the Windows Setup) up to v1.10.89 - fixed in v1.10.90
+**Reported by:** GitHub #292 (Windows 10 laptop, no internet, Setup install; no errors.log)
+
+**Symptom.** The window shows "Free GST Billing Software Needs a Quick Start ...
+Starting... this page will open automatically." for ever. Restart, reinstall and
+fixing the date do not help. There is no errors.log.
+
+**Cause.** That page is the browser version of the start screen (inside the
+Setup's own window it says "Starting again..."), so the app ran in Edge, not
+WebView2: the Setup's WebView2 installer needs internet. Edge is opened only
+after the server answered `/api/version`, so the server was running. The page's
+server check used `AbortSignal.timeout()`, which exists only from Chrome / Edge
+103; an offline Windows 10 never updates Edge, the call threw, and every check
+counted as "server down". Separately, node.exe's own output went nowhere, so a
+server that stops before it can write errors.log left no trace and the
+launcher waited 90 s in silence.
+
+**Rule.** Code that decides whether the app is running must work in the oldest
+browser the Setup can open (an offline PC's Edge): no recent browser APIs
+without a fallback. A start that fails must say why on screen, never wait.
+
+**Fix (v1.10.90).** `timeoutSignal()` in App.jsx (AbortController fallback);
+after 30 s the start page shows the check's error and the browser's version.
+start-windows.ps1 writes node's output to data\startup.log /
+startup-errors.log, notices at once when the server it started exits (exit
+code explained: missing DLL, too old Windows or processor, antivirus), and
+prints what to try plus details for a report, also saved in
+data\startup-problem.txt; the Windows app's problem screen has a Copy button.
+These files are kept out of backups, restores and moves (node holds them
+open). Setup says at install time when WebView2 could not be downloaded, with
+Microsoft's offline installer as the way out.
+
+**Guard.** None automated (needs an offline PC with an old Edge). By hand: open
+the built app in a Chromium older than 103 and check it loads.
+
 ## ERR-122 - "Invalid string length": the app shows nothing once invoices hold big pictures
 
 **Version:** every version up to v1.10.89 - fixed in v1.10.90
@@ -767,6 +1159,13 @@ one invoice at a time. Uploaded pictures are made small in the browser
 invoices with a 4.4 MB stamp, 572 MB -> 584 KB, list 64 KB; 5,000 invoices with
 their own logo copy, 647 MB -> 22 MB, list 4.3 MB in 0.08 s after a one-time
 20 s move.
+
+**Also (v1.10.90).** The fix file sent to the user
+(release-build/shrink-invoice-pictures.ps1) made the big pictures smaller; the
+app now does the same once after it opens (src/utils/slimPictures.js): the
+business and company details' pictures, and every picture in data/pictures
+over 450 KB (same name and kind, `pictureShelf().slim`). A slimmed picture is
+never swapped back for the big one, and an export carries it.
 
 **Guard.** `scripts/picture-store-test.mjs` (in `test:unit`): a picture saved
 once, old books moved exactly with a damaged file left alone, export pictures
